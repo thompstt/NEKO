@@ -9,10 +9,11 @@ from typing import AsyncIterator
 
 log = logging.getLogger(__name__)
 
-from fastapi import FastAPI
+from fastapi import APIRouter, FastAPI
 from fastapi.middleware.cors import CORSMiddleware
 from starlette.middleware.base import BaseHTTPMiddleware
 from starlette.responses import JSONResponse
+from starlette.staticfiles import StaticFiles
 
 from neko.api.pages import pages_router
 from neko.api.pipeline import pipeline_router
@@ -167,7 +168,6 @@ def create_app(config_path=None, env_file=None) -> FastAPI:
     )
 
     # Routers — new /api prefix
-    from fastapi import APIRouter
     api = APIRouter(prefix="/api")
     api.include_router(pages_router)
     api.include_router(pipeline_router)
@@ -181,10 +181,8 @@ def create_app(config_path=None, env_file=None) -> FastAPI:
     app.include_router(config_router)
     app.include_router(events_router)
 
-    # Serve web frontend if built
-    from pathlib import Path as _Path
-    from starlette.staticfiles import StaticFiles
-    _static = _Path(__file__).resolve().parent.parent.parent / "neko-web" / "dist"
+    # Serve web frontend if built (neko-server/neko/main.py -> repo root / neko-web/dist)
+    _static = Path(__file__).resolve().parent.parent.parent / "neko-web" / "dist"
     if _static.is_dir():
         app.mount("/", StaticFiles(directory=str(_static), html=True))
 
