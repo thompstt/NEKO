@@ -9,6 +9,8 @@ import type { ServerEvent, PipelineStage, TextRegion } from "../api/types";
 import PipelineToolbar from "../components/workspace/PipelineToolbar";
 import PageListSidebar from "../components/workspace/PageListSidebar";
 import Canvas from "../components/workspace/Canvas";
+import DetectionTuningPanel from "../components/workspace/DetectionTuningPanel";
+import RegionEditor from "../components/workspace/RegionEditor";
 import { libraryDb } from "../db/libraryDb";
 
 export default function WorkspaceView() {
@@ -22,6 +24,8 @@ export default function WorkspaceView() {
   const showOriginal = useWorkspaceStore((s) => s.showOriginal);
   const { toggleDrawMode, toggleMask, toggleOriginal, resetView } = useWorkspaceStore();
 
+  const selectedIdx = useWorkspaceStore((s) => s.selectedRegionIndex);
+  const selectRegion = useWorkspaceStore((s) => s.selectRegion);
   const [regions, setRegions] = useState<TextRegion[]>([]);
 
   const { data: pageDetail } = useQuery({
@@ -97,10 +101,20 @@ export default function WorkspaceView() {
           </div>
         </div>
         <div className="w-64 shrink-0 overflow-y-auto border-l border-neutral-700 p-3">
-          {/* Detection tuning panel — replaced in Task 12 */}
-          <div className="text-xs text-neutral-500">
-            {regions.length > 0 ? `${regions.length} regions` : "Tuning panel placeholder"}
-          </div>
+          {selectedIdx != null && regions.length > 0 ? (
+            <RegionEditor
+              pageId={pageId}
+              regionIndex={selectedIdx}
+              regions={regions}
+              onRegionsChange={setRegions}
+              onClose={() => selectRegion(null)}
+            />
+          ) : (
+            <DetectionTuningPanel
+              regions={regions}
+              onFilter={() => {}}
+            />
+          )}
         </div>
       </div>
     </div>
