@@ -5,9 +5,10 @@ import { api } from "../api/client";
 import { usePipelineStore } from "../stores/pipelineStore";
 import { useWorkspaceStore } from "../stores/workspaceStore";
 import { EventStream } from "../api/eventStream";
-import type { ServerEvent, PipelineStage } from "../api/types";
+import type { ServerEvent, PipelineStage, TextRegion } from "../api/types";
 import PipelineToolbar from "../components/workspace/PipelineToolbar";
 import PageListSidebar from "../components/workspace/PageListSidebar";
+import Canvas from "../components/workspace/Canvas";
 import { libraryDb } from "../db/libraryDb";
 
 export default function WorkspaceView() {
@@ -20,6 +21,8 @@ export default function WorkspaceView() {
   const showMask = useWorkspaceStore((s) => s.showMask);
   const showOriginal = useWorkspaceStore((s) => s.showOriginal);
   const { toggleDrawMode, toggleMask, toggleOriginal, resetView } = useWorkspaceStore();
+
+  const [regions, setRegions] = useState<TextRegion[]>([]);
 
   const { data: pageDetail } = useQuery({
     queryKey: ["page", pageId],
@@ -86,13 +89,18 @@ export default function WorkspaceView() {
               onClick={resetView}>Reset Zoom</button>
           </div>
           <div className="flex-1 overflow-hidden bg-neutral-950">
-            {/* Canvas placeholder — replaced in Task 11 */}
-            <div className="flex h-full items-center justify-center text-sm text-neutral-500">Canvas placeholder</div>
+            <Canvas
+              pageId={pageId}
+              onRegionSelect={(idx) => useWorkspaceStore.getState().selectRegion(idx)}
+              onRegionsChange={setRegions}
+            />
           </div>
         </div>
         <div className="w-64 shrink-0 overflow-y-auto border-l border-neutral-700 p-3">
           {/* Detection tuning panel — replaced in Task 12 */}
-          <div className="text-xs text-neutral-500">Tuning panel placeholder</div>
+          <div className="text-xs text-neutral-500">
+            {regions.length > 0 ? `${regions.length} regions` : "Tuning panel placeholder"}
+          </div>
         </div>
       </div>
     </div>
