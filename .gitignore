@@ -1,0 +1,70 @@
+# macOS
+.DS_Store
+._*
+
+# Python
+__pycache__/
+*.py[cod]
+*$py.class
+*.egg-info/
+*.egg
+.eggs/
+.pytest_cache/
+.coverage
+.coverage.*
+htmlcov/
+.tox/
+.mypy_cache/
+.ruff_cache/
+build/
+dist/
+sdist/
+wheels/
+pip-wheel-metadata/
+
+# Python virtualenvs
+.venv/
+venv/
+env/
+ENV/
+
+# Environment / secrets
+.env
+.env.local
+.env.*.local
+*.local
+
+# Xcode / Swift
+xcuserdata/
+*.xcuserstate
+DerivedData/
+.build/
+.swiftpm/
+Package.resolved
+*.xcscmblueprint
+*.xccheckout
+
+# Editors / IDEs
+.idea/
+.vscode/
+*.swp
+*.swo
+*~
+
+# Claude Code / superpowers (local agent state)
+.claude/
+.superpowers/
+
+# Sample data — not part of the project
+raws/
+translated/
+
+# Local model cache (downloaded at runtime)
+.neko/
+
+# Backup of pre-rewrite git history (not for the new repo)
+.git.backup/
+
+# Logs
+*.log
+logs/

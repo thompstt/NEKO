@@ -1,0 +1,458 @@
+"""Tests for neko.pipeline.scheduler.PipelineScheduler."""
+from __future__ import annotations
+
+import asyncio
+import numpy as np
+import pytest
+
+from neko.core.enums import PipelineStage
+from neko.core.models import DetectionResult, FontHints
+from neko.pipeline.scheduler import (
+    PipelineScheduler,
+    StageDependencyError,
+    STAGE_ORDER,
+)
+from neko.pipeline.session import SessionManager
+from neko.runtime.event_bus import EventBus
+from neko.runtime.registry import ProviderRegistry
+
+
+# ---------------------------------------------------------------------------
+# Fixtures
+# ---------------------------------------------------------------------------
+
+@pytest.fixture
+def event_bus():
+    return EventBus()
+
+
+@pytest.fixture
+def registry(event_bus):
+    return ProviderRegistry(event_bus)
+
+
+@pytest.fixture
+def session_manager(tmp_path):
+    return SessionManager(tmp_path)
+
+
+@pytest.fixture
+def scheduler(registry, session_manager):
+    return PipelineScheduler(registry, session_manager)
+
+
+async def _register_all(registry, mock_detector, mock_ocr, mock_translator, mock_inpainter, mock_renderer):
+    """Register and activate all five mock providers."""
+    for provider in [mock_detector, mock_ocr, mock_translator, mock_inpainter, mock_renderer]:
+        registry.register(provider)
+        await registry.set_active(provider.stage, provider.name)
+
+
+def make_image():
+    import struct, zlib
+    raw = b'\x00\xff\xff\xff'
+    compressed = zlib.compress(raw)
+    def chunk(ctype, data):
+        c = ctype + data
+        return struct.pack('>I', len(data)) + c + struct.pack('>I', zlib.crc32(c) & 0xffffffff)
+    return (
+        b'\x89PNG\r\n\x1a\n'
+        + chunk(b'IHDR', struct.pack('>IIBBBBB', 1, 1, 8, 2, 0, 0, 0))
+        + chunk(b'IDAT', compressed)
+        + chunk(b'IEND', b'')
+    )
+
+
+# ---------------------------------------------------------------------------
+# run_stage — happy-path
+# ---------------------------------------------------------------------------
+
+@pytest.mark.asyncio
+async def test_run_stage_detect(
+    scheduler, session_manager, registry, mock_detector
+):
+    registry.register(mock_detector)
+    await registry.set_active(PipelineStage.DETECT, "mock-detector")
+
+    session = session_manager.create(make_image())
+    result = await scheduler.run_stage(session.id, PipelineStage.DETECT)
+
+    assert isinstance(result, DetectionResult)
+    assert PipelineStage.DETECT in session.artifacts
+
+
+@pytest.mark.asyncio
+async def test_run_stage_ocr_after_detect(
+    scheduler, session_manager, registry, mock_detector, mock_ocr
+):
+    registry.register(mock_detector)
+    await registry.set_active(PipelineStage.DETECT, "mock-detector")
+    registry.register(mock_ocr)
+    await registry.set_active(PipelineStage.OCR, "mock-ocr")
+
+    session = session_manager.create(make_image())
+    await scheduler.run_stage(session.id, PipelineStage.DETECT)
+    await scheduler.run_stage(session.id, PipelineStage.OCR)
+
+    assert PipelineStage.OCR in session.artifacts
+    assert len(session.recognized_texts) > 0
+
+
+# ---------------------------------------------------------------------------
+# run_stage — dependency errors
+# ---------------------------------------------------------------------------
+
+@pytest.mark.asyncio
+async def test_ocr_without_detect_raises(
+    scheduler, session_manager, registry, mock_ocr
+):
+    registry.register(mock_ocr)
+    await registry.set_active(PipelineStage.OCR, "mock-ocr")
+
+    session = session_manager.create(make_image())
+    with pytest.raises(StageDependencyError):
+        await scheduler.run_stage(session.id, PipelineStage.OCR)
+
+
+@pytest.mark.asyncio
+async def test_translate_without_ocr_raises(
+    scheduler, session_manager, registry, mock_detector, mock_translator
+):
+    registry.register(mock_detector)
+    await registry.set_active(PipelineStage.DETECT, "mock-detector")
+    registry.register(mock_translator)
+    await registry.set_active(PipelineStage.TRANSLATE, "mock-translator")
+
+    session = session_manager.create(make_image())
+    # DETECT done, but OCR missing
+    await scheduler.run_stage(session.id, PipelineStage.DETECT)
+    with pytest.raises(StageDependencyError):
+        await scheduler.run_stage(session.id, PipelineStage.TRANSLATE)
+
+
+@pytest.mark.asyncio
+async def test_render_requires_translate_and_inpaint(
+    scheduler, session_manager, registry,
+    mock_detector, mock_ocr, mock_translator, mock_inpainter, mock_renderer,
+):
+    await _register_all(registry, mock_detector, mock_ocr, mock_translator, mock_inpainter, mock_renderer)
+
+    session = session_manager.create(make_image())
+
+    # Run detect + ocr + translate (no inpaint)
+    for stage in [PipelineStage.DETECT, PipelineStage.OCR, PipelineStage.TRANSLATE]:
+        await scheduler.run_stage(session.id, stage)
+
+    with pytest.raises(StageDependencyError):
+        await scheduler.run_stage(session.id, PipelineStage.RENDER)
+
+
+@pytest.mark.asyncio
+async def test_render_requires_translate_missing_raises(
+    scheduler, session_manager, registry,
+    mock_detector, mock_ocr, mock_translator, mock_inpainter, mock_renderer,
+):
+    await _register_all(registry, mock_detector, mock_ocr, mock_translator, mock_inpainter, mock_renderer)
+
+    session = session_manager.create(make_image())
+
+    # Run detect + inpaint (no ocr/translate)
+    await scheduler.run_stage(session.id, PipelineStage.DETECT)
+    await scheduler.run_stage(session.id, PipelineStage.INPAINT)
+
+    with pytest.raises(StageDependencyError):
+        await scheduler.run_stage(session.id, PipelineStage.RENDER)
+
+
+# ---------------------------------------------------------------------------
+# run_all
+# ---------------------------------------------------------------------------
+
+@pytest.mark.asyncio
+async def test_run_all_completes_all_stages(
+    scheduler, session_manager, registry,
+    mock_detector, mock_ocr, mock_translator, mock_inpainter, mock_renderer,
+):
+    await _register_all(registry, mock_detector, mock_ocr, mock_translator, mock_inpainter, mock_renderer)
+
+    session = session_manager.create(make_image())
+    await scheduler.run_all(session.id)
+
+    for stage in STAGE_ORDER:
+        assert stage in session.artifacts, f"Missing artifact for {stage}"
+
+
+@pytest.mark.asyncio
+async def test_run_stage_detect_progress_callback_called(
+    session_manager, registry, event_bus,
+    mock_detector,
+):
+    """Progress callback is forwarded during provider load."""
+    registry.register(mock_detector)
+    await registry.set_active(PipelineStage.DETECT, "mock-detector")
+
+    sched = PipelineScheduler(registry, session_manager)
+    session = session_manager.create(make_image())
+    called: list[tuple] = []
+
+    def progress(stage: PipelineStage, frac: float, msg: str):
+        called.append((stage, frac, msg))
+
+    # Provider is not yet loaded — load fires progress callbacks
+    await sched.run_stage(session.id, PipelineStage.DETECT, progress=progress)
+
+    # MockDetector fires progress_callback at 0.5 and 1.0 during load
+    assert any(stage == PipelineStage.DETECT for stage, _, _ in called)
+    fracs = [frac for _, frac, _ in called]
+    assert 1.0 in fracs
+
+
+# ---------------------------------------------------------------------------
+# Concurrency — semaphore does not deadlock across pages
+# ---------------------------------------------------------------------------
+
+@pytest.mark.asyncio
+async def test_concurrent_pages_do_not_deadlock(
+    session_manager, registry, event_bus,
+    mock_detector, mock_ocr, mock_translator, mock_inpainter, mock_renderer,
+):
+    """Two pages processed concurrently both complete without deadlock."""
+    await _register_all(registry, mock_detector, mock_ocr, mock_translator, mock_inpainter, mock_renderer)
+
+    # Use a scheduler with gpu=1 to confirm the semaphore doesn't serialize across stages
+    sched = PipelineScheduler(registry, session_manager, gpu=1, cpu=4, network=8)
+
+    s1 = session_manager.create(make_image())
+    s2 = session_manager.create(make_image())
+
+    await asyncio.gather(
+        sched.run_all(s1.id),
+        sched.run_all(s2.id),
+    )
+
+    for stage in STAGE_ORDER:
+        assert stage in s1.artifacts
+        assert stage in s2.artifacts
+
+
+# ---------------------------------------------------------------------------
+# Persistence — run_stage writes artifact to disk
+# ---------------------------------------------------------------------------
+
+@pytest.mark.asyncio
+async def test_run_stage_persists_artifact_to_disk(
+    tmp_path, registry, mock_detector,
+):
+    """After run_stage, the artifact file exists on disk in the session directory."""
+    registry.register(mock_detector)
+    await registry.set_active(PipelineStage.DETECT, "mock-detector")
+    sm = SessionManager(tmp_path)
+    sched = PipelineScheduler(registry, sm)
+
+    session = sm.create(make_image())
+    await sched.run_stage(session.id, PipelineStage.DETECT)
+
+    assert (tmp_path / session.id / "detect.json").exists()
+
+
+# ---------------------------------------------------------------------------
+# run_all — idempotent (skips already-completed stages)
+# ---------------------------------------------------------------------------
+
+# ---------------------------------------------------------------------------
+# Auxiliary dispatch
+# ---------------------------------------------------------------------------
+
+@pytest.mark.asyncio
+async def test_detect_runs_auxiliaries(
+    session_manager, registry, event_bus,
+    mock_detector, mock_segmenter, mock_font_detector,
+):
+    """DETECT dispatch runs segmenter and font detector alongside primary."""
+    registry.register(mock_detector)
+    await registry.set_active(PipelineStage.DETECT, "mock-detector")
+    registry.register(mock_segmenter)
+    registry.register(mock_font_detector)
+
+    sched = PipelineScheduler(registry, session_manager)
+    session = session_manager.create(make_image())
+    result = await sched.run_stage(session.id, PipelineStage.DETECT)
+
+    assert isinstance(result, DetectionResult)
+    # Segmenter produces a mask
+    assert result.mask is not None
+    assert isinstance(result.mask, np.ndarray)
+    # Font detector annotates regions
+    assert len(result.regions) > 0
+    assert result.regions[0].font_hints is not None
+
+
+@pytest.mark.asyncio
+async def test_detect_works_without_auxiliaries(
+    scheduler, session_manager, registry, mock_detector,
+):
+    """DETECT works normally when no auxiliaries are registered."""
+    registry.register(mock_detector)
+    await registry.set_active(PipelineStage.DETECT, "mock-detector")
+
+    session = session_manager.create(make_image())
+    result = await scheduler.run_stage(session.id, PipelineStage.DETECT)
+
+    assert isinstance(result, DetectionResult)
+    assert result.mask is None
+    assert result.regions[0].font_hints is None
+
+
+@pytest.mark.asyncio
+async def test_detect_auxiliary_failure_is_nonfatal(
+    session_manager, registry, event_bus,
+    mock_detector, mock_segmenter,
+):
+    """If an auxiliary raises, detection still succeeds."""
+    async def failing_segment(image):
+        raise RuntimeError("segmenter exploded")
+
+    mock_segmenter.segment = failing_segment
+
+    registry.register(mock_detector)
+    await registry.set_active(PipelineStage.DETECT, "mock-detector")
+    registry.register(mock_segmenter)
+
+    sched = PipelineScheduler(registry, session_manager)
+    session = session_manager.create(make_image())
+    result = await sched.run_stage(session.id, PipelineStage.DETECT)
+
+    assert isinstance(result, DetectionResult)
+    assert result.mask is None  # segmenter failed, mask stays None
+    assert len(result.regions) > 0
+
+
+@pytest.mark.asyncio
+async def test_detect_segmenter_only(
+    session_manager, registry, event_bus,
+    mock_detector, mock_segmenter,
+):
+    """Segmenter runs without font detector."""
+    registry.register(mock_detector)
+    await registry.set_active(PipelineStage.DETECT, "mock-detector")
+    registry.register(mock_segmenter)
+
+    sched = PipelineScheduler(registry, session_manager)
+    session = session_manager.create(make_image())
+    result = await sched.run_stage(session.id, PipelineStage.DETECT)
+
+    assert result.mask is not None
+    assert result.regions[0].font_hints is None
+
+
+@pytest.mark.asyncio
+async def test_detect_font_detector_only(
+    session_manager, registry, event_bus,
+    mock_detector, mock_font_detector,
+):
+    """Font detector runs without segmenter."""
+    registry.register(mock_detector)
+    await registry.set_active(PipelineStage.DETECT, "mock-detector")
+    registry.register(mock_font_detector)
+
+    sched = PipelineScheduler(registry, session_manager)
+    session = session_manager.create(make_image())
+    result = await sched.run_stage(session.id, PipelineStage.DETECT)
+
+    assert result.mask is None
+    assert result.regions[0].font_hints is not None
+
+
+@pytest.mark.asyncio
+async def test_detect_no_deadlock_when_primary_shares_resource_with_segmenter(
+    session_manager, registry, event_bus, mock_segmenter,
+):
+    """Regression: GPU primary + GPU segmenter must not deadlock on the shared semaphore.
+
+    The auxiliary dispatch must not hold the primary's resource semaphore while waiting
+    for auxiliaries to acquire the same semaphore. RT-DETR (GPU) + CTDSegmenter (GPU)
+    in production previously hung the /detect endpoint indefinitely.
+    """
+    from neko.core.enums import ResourceType, RegionType, BlockType
+    from neko.core.models import TextRegion
+    from neko.providers.base import DetectorProvider
+
+    class GpuMockDetector(DetectorProvider):
+        name = "gpu-mock-detector"
+        stage = PipelineStage.DETECT
+        resource_type = ResourceType.GPU  # same as the segmenter
+        def __init__(self):
+            self._loaded = False
+        async def load(self, progress_callback=None):
+            self._loaded = True
+        async def unload(self):
+            self._loaded = False
+        @property
+        def is_loaded(self):
+            return self._loaded
+        async def detect(self, image):
+            return DetectionResult(regions=[TextRegion(
+                bounding_box=(0.0, 0.0, 10.0, 10.0),
+                region_type=RegionType.BUBBLE,
+                block_type=BlockType.TEXT,
+                confidence=0.9,
+            )])
+
+    detector = GpuMockDetector()
+    registry.register(detector)
+    await registry.set_active(PipelineStage.DETECT, "gpu-mock-detector")
+    registry.register(mock_segmenter)  # also GPU
+
+    sched = PipelineScheduler(registry, session_manager)
+    session = session_manager.create(make_image())
+
+    result = await asyncio.wait_for(
+        sched.run_stage(session.id, PipelineStage.DETECT),
+        timeout=2.0,
+    )
+    assert result.mask is not None
+
+
+@pytest.mark.asyncio
+async def test_run_all_skips_completed_stages(
+    tmp_path, registry, event_bus,
+    mock_detector, mock_ocr, mock_translator, mock_inpainter, mock_renderer,
+):
+    """When some stages already have artifacts, run_all dispatches only the missing ones."""
+    await _register_all(registry, mock_detector, mock_ocr, mock_translator, mock_inpainter, mock_renderer)
+    sm = SessionManager(tmp_path)
+    sched = PipelineScheduler(registry, sm)
+
+    session = sm.create(make_image())
+
+    # Pre-populate DETECT and OCR by running them once.
+    await sched.run_stage(session.id, PipelineStage.DETECT)
+    await sched.run_stage(session.id, PipelineStage.OCR)
+
+    # Wrap providers to count calls.
+    detect_calls = 0
+    ocr_calls = 0
+    original_detect = mock_detector.detect
+    original_ocr = mock_ocr.recognize
+
+    async def counting_detect(image):
+        nonlocal detect_calls
+        detect_calls += 1
+        return await original_detect(image)
+
+    async def counting_ocr(image, regions):
+        nonlocal ocr_calls
+        ocr_calls += 1
+        return await original_ocr(image, regions)
+
+    mock_detector.detect = counting_detect
+    mock_ocr.recognize = counting_ocr
+
+    await sched.run_all(session.id)
+
+    # DETECT and OCR should NOT have been re-dispatched.
+    assert detect_calls == 0
+    assert ocr_calls == 0
+    # All stages present after run_all.
+    for stage in STAGE_ORDER:
+        assert stage in session.artifacts

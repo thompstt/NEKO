@@ -1,0 +1,241 @@
+"""Pipeline scheduler: dependency-checked, semaphore-guarded stage execution."""
+from __future__ import annotations
+
+import asyncio
+import logging
+from typing import Any, Callable
+
+import numpy as np
+
+from neko.core.enums import PipelineStage, ResourceType
+from neko.core.models import DetectionResult, FontHints, TextRegion
+from neko.pipeline.session import SessionManager
+from neko.providers.base import SegmenterProvider, FontDetectorProvider
+from neko.runtime.registry import ProviderRegistry
+
+log = logging.getLogger(__name__)
+
+
+# ---------------------------------------------------------------------------
+# Dependency graph & ordering
+# ---------------------------------------------------------------------------
+
+STAGE_DEPENDENCIES: dict[PipelineStage, list[PipelineStage]] = {
+    PipelineStage.DETECT: [],
+    PipelineStage.OCR: [PipelineStage.DETECT],
+    PipelineStage.TRANSLATE: [PipelineStage.OCR],
+    PipelineStage.INPAINT: [PipelineStage.DETECT],
+    PipelineStage.RENDER: [PipelineStage.TRANSLATE, PipelineStage.INPAINT],
+}
+
+STAGE_ORDER: list[PipelineStage] = [
+    PipelineStage.DETECT,
+    PipelineStage.OCR,
+    PipelineStage.TRANSLATE,
+    PipelineStage.INPAINT,
+    PipelineStage.RENDER,
+]
+
+# Stage callback: (stage, progress 0-1, message)
+StageProgressCallback = Callable[[PipelineStage, float, str], None]
+
+
+class StageDependencyError(Exception):
+    """Raised when a required predecessor stage has not been completed."""
+
+
+# ---------------------------------------------------------------------------
+# Scheduler
+# ---------------------------------------------------------------------------
+
+
+class PipelineScheduler:
+    """Executes pipeline stages with dependency enforcement and resource semaphores."""
+
+    def __init__(
+        self,
+        registry: ProviderRegistry,
+        sessions: SessionManager,
+        gpu: int = 1,
+        cpu: int = 4,
+        network: int = 8,
+    ) -> None:
+        self._registry = registry
+        self._sessions = sessions
+        self._semaphores: dict[ResourceType, asyncio.Semaphore] = {
+            ResourceType.GPU: asyncio.Semaphore(gpu),
+            ResourceType.CPU: asyncio.Semaphore(cpu),
+            ResourceType.NETWORK: asyncio.Semaphore(network),
+        }
+
+    # ------------------------------------------------------------------
+    # Internal helpers
+    # ------------------------------------------------------------------
+
+    def _check_dependencies(self, session, stage: PipelineStage) -> None:
+        missing = [
+            dep
+            for dep in STAGE_DEPENDENCIES[stage]
+            if dep not in session.artifacts
+        ]
+        if missing:
+            names = ", ".join(d.value for d in missing)
+            raise StageDependencyError(
+                f"Stage '{stage.value}' requires [{names}] to be completed first"
+            )
+
+    async def _load_if_needed(self, provider) -> None:
+        if not provider.is_loaded:
+            await provider.load()
+
+    async def _run_auxiliary_segment(self, provider: SegmenterProvider, image: bytes) -> np.ndarray:
+        await self._load_if_needed(provider)
+        semaphore = self._semaphores[provider.resource_type]
+        async with semaphore:
+            return await provider.segment(image)
+
+    async def _run_auxiliary_font(
+        self, provider: FontDetectorProvider, image: bytes, regions: list[TextRegion],
+    ) -> list[FontHints]:
+        await self._load_if_needed(provider)
+        semaphore = self._semaphores[provider.resource_type]
+        async with semaphore:
+            return await provider.detect_fonts(image, regions)
+
+    async def _dispatch(self, stage: PipelineStage, session) -> Any:
+        """Call the already-loaded primary provider method for *stage*.
+
+        Auxiliary dispatch (for DETECT) is handled separately in ``run_stage`` so the
+        primary's resource semaphore is released before auxiliaries try to acquire
+        the same semaphore — otherwise providers sharing a resource type (e.g.,
+        RT-DETR and CTDSegmenter, both GPU) deadlock on the non-re-entrant lock.
+        """
+        provider = self._registry.get(stage)
+        if provider is None:
+            raise RuntimeError(f"Provider for stage '{stage.value}' is not loaded")
+
+        if stage == PipelineStage.DETECT:
+            return await provider.detect(session.image)
+
+        if stage == PipelineStage.OCR:
+            detection: DetectionResult = session.artifacts[PipelineStage.DETECT]
+            return await provider.recognize(session.image, detection.regions)
+
+        if stage == PipelineStage.TRANSLATE:
+            return await provider.translate(session.recognized_texts)
+
+        if stage == PipelineStage.INPAINT:
+            detection = session.artifacts[PipelineStage.DETECT]
+            return await provider.inpaint(
+                session.image, detection.regions, detection.mask
+            )
+
+        if stage == PipelineStage.RENDER:
+            # Use cleaned image when available, fall back to original
+            image = session.cleaned_image or session.image
+            return await provider.render(image, session.translated_texts)
+
+        raise ValueError(f"Unknown stage: {stage}")  # pragma: no cover
+
+    async def _run_detect_auxiliaries(
+        self,
+        result: DetectionResult,
+        image: bytes,
+        auxiliaries: list,
+    ) -> DetectionResult:
+        segmenter = None
+        font_detector = None
+        for aux in auxiliaries:
+            if isinstance(aux, SegmenterProvider):
+                segmenter = aux
+            elif isinstance(aux, FontDetectorProvider):
+                font_detector = aux
+
+        tasks: list[asyncio.Task] = []
+        if segmenter:
+            tasks.append(asyncio.create_task(
+                self._run_auxiliary_segment(segmenter, image)
+            ))
+        if font_detector:
+            tasks.append(asyncio.create_task(
+                self._run_auxiliary_font(font_detector, image, result.regions)
+            ))
+
+        if not tasks:
+            return result
+
+        aux_results = await asyncio.gather(*tasks, return_exceptions=True)
+
+        mask = result.mask
+        enriched_regions = list(result.regions)
+
+        for aux_result in aux_results:
+            if isinstance(aux_result, Exception):
+                log.warning("Auxiliary provider failed: %s", aux_result)
+                continue
+            if isinstance(aux_result, np.ndarray):
+                mask = aux_result
+            elif isinstance(aux_result, list):
+                enriched_regions = _attach_font_hints(result.regions, aux_result)
+
+        return DetectionResult(
+            regions=enriched_regions,
+            mask=mask,
+            metadata=result.metadata,
+        )
+
+    # ------------------------------------------------------------------
+    # Public API
+    # ------------------------------------------------------------------
+
+    async def run_stage(
+        self,
+        page_id: str,
+        stage: PipelineStage,
+        progress: StageProgressCallback | None = None,
+    ) -> Any:
+        session = self._sessions.get(page_id)
+        self._check_dependencies(session, stage)
+
+        def provider_progress(frac: float, msg: str) -> None:
+            if progress:
+                progress(stage, frac, msg)
+
+        provider = await self._registry.get_or_load(stage, provider_progress)
+        semaphore = self._semaphores[provider.resource_type]
+
+        async with semaphore:
+            result = await self._dispatch(stage, session)
+
+        # Auxiliary fan-out runs OUTSIDE the primary semaphore so providers sharing
+        # the same resource type (e.g., GPU primary + GPU segmenter) don't deadlock.
+        if stage == PipelineStage.DETECT:
+            auxiliaries = self._registry.get_auxiliaries(PipelineStage.DETECT)
+            if auxiliaries:
+                result = await self._run_detect_auxiliaries(result, session.image, auxiliaries)
+
+        await self._sessions.persist_stage(page_id, stage, result)
+        return result
+
+    async def run_all(
+        self,
+        page_id: str,
+        progress: StageProgressCallback | None = None,
+    ) -> None:
+        session = self._sessions.get(page_id)
+        for stage in STAGE_ORDER:
+            if stage in session.artifacts:
+                continue
+            await self.run_stage(page_id, stage, progress)
+
+
+def _attach_font_hints(
+    regions: list[TextRegion],
+    hints: list[FontHints],
+) -> list[TextRegion]:
+    if len(hints) != len(regions):
+        return list(regions)
+    return [
+        region.model_copy(update={"font_hints": hint})
+        for region, hint in zip(regions, hints)
+    ]

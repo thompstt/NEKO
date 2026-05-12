@@ -1,0 +1,181 @@
+"""App factory for neko-server."""
+from __future__ import annotations
+
+import logging
+import os
+from contextlib import asynccontextmanager
+from pathlib import Path
+from typing import AsyncIterator
+
+log = logging.getLogger(__name__)
+
+from fastapi import FastAPI
+from fastapi.middleware.cors import CORSMiddleware
+from starlette.middleware.base import BaseHTTPMiddleware
+from starlette.responses import JSONResponse
+
+from neko.api.pages import pages_router
+from neko.api.pipeline import pipeline_router
+from neko.api.config import config_router
+from neko.api.events import events_router
+from neko.runtime.config import ServerConfig
+from neko.runtime.event_bus import EventBus
+from neko.runtime.model_manager import ModelManager
+from neko.runtime.registry import ProviderRegistry
+from neko.pipeline.session import SessionManager
+from neko.pipeline.scheduler import PipelineScheduler
+
+
+# ---------------------------------------------------------------------------
+# Auth Middleware
+# ---------------------------------------------------------------------------
+
+
+class AuthMiddleware(BaseHTTPMiddleware):
+    def __init__(self, app, token: str | None):
+        super().__init__(app)
+        self.token = token
+
+    async def dispatch(self, request, call_next):
+        if self.token is None:
+            return await call_next(request)
+        auth = request.headers.get("Authorization", "")
+        if auth == f"Bearer {self.token}":
+            return await call_next(request)
+        return JSONResponse(status_code=401, content={"detail": "Unauthorized"})
+
+
+# ---------------------------------------------------------------------------
+# App factory
+# ---------------------------------------------------------------------------
+
+
+def create_app(config_path=None, env_file=None) -> FastAPI:
+    """Create and configure the FastAPI application."""
+
+    @asynccontextmanager
+    async def lifespan(app: FastAPI) -> AsyncIterator[None]:
+        # Load config
+        config_kwargs: dict = {}
+        if config_path is not None:
+            config_kwargs["config_path"] = config_path
+        if env_file is not None:
+            config_kwargs["_env_file"] = env_file
+
+        config = ServerConfig(**config_kwargs)
+
+        # Create runtime components
+        event_bus = EventBus()
+        model_manager = ModelManager(Path(config.model_cache_dir).expanduser())
+        registry = ProviderRegistry(event_bus)
+        sessions = SessionManager(Path(config.sessions_dir).expanduser())
+        sessions.hydrate()
+        scheduler = PipelineScheduler(
+            registry,
+            sessions,
+            gpu=config.gpu_concurrency,
+            cpu=config.cpu_concurrency,
+            network=config.network_concurrency,
+        )
+
+        # Register all providers (not loaded, just registered)
+        from neko.providers.detection.rtdetr_detector import RTDETRDetector
+        from neko.providers.detection.google_vision import GoogleVisionDetector
+        from neko.providers.detection.ctd_segmenter import CTDSegmenter
+        from neko.providers.detection.font_detector import FontDetector
+        from neko.providers.ocr.paddle_ocr_vl import PaddleOCRVLProvider
+        from neko.providers.inpainting.lama import LaMaProvider
+        from neko.providers.inpainting.stability import StabilityInpainter
+        from neko.providers.translation.deepl import DeepLTranslator
+        from neko.providers.rendering.neko_renderer import NekoRenderer
+
+        registry.register(RTDETRDetector(model_manager))
+        registry.register(CTDSegmenter(model_manager))
+        registry.register(FontDetector(model_manager))
+        registry.register(GoogleVisionDetector())
+        registry.register(PaddleOCRVLProvider(model_manager))
+        registry.register(LaMaProvider(model_manager))
+        registry.register(StabilityInpainter())
+        registry.register(DeepLTranslator())
+        registry.register(NekoRenderer())
+
+        for stage, name in config.active_providers.items():
+            try:
+                await registry.set_active(stage, name)
+            except KeyError:
+                log.warning(
+                    "Configured provider '%s' for stage '%s' is not registered; "
+                    "stage will have no active provider until reconfigured.",
+                    name, stage.value,
+                )
+
+        # Model registry
+        from neko.runtime.model_registry import ModelRegistry
+
+        model_registry = ModelRegistry(cache_dir=Path(config.model_cache_dir).expanduser())
+        model_registry.add(
+            repo_id="ogkalu/comic-text-and-bubble-detector",
+            filename="detector.onnx",
+            stage="detect",
+            builtin=True,
+        )
+        model_registry.add(
+            repo_id="mayocream/comic-text-detector-onnx",
+            filename="comic-text-detector.onnx",
+            stage="detect",
+            builtin=True,
+        )
+        model_registry.add(
+            repo_id="ogkalu/yuzumarker-font-detection-onnx",
+            filename="font-detector.onnx",
+            stage="detect",
+            builtin=True,
+        )
+        # PaddleOCR-VL is a bundle: main LM GGUF + mmproj sidecar (vision
+        # encoder + projector). Neither file is usable alone, so register
+        # them as a single entry — clicking Download in Settings fetches
+        # both at once.
+        model_registry.add(
+            repo_id=PaddleOCRVLProvider.HF_REPO_MODEL,
+            filename=PaddleOCRVLProvider.HF_FILE_MODEL,
+            stage="ocr",
+            builtin=True,
+            extra_files=[PaddleOCRVLProvider.HF_FILE_MMPROJ],
+        )
+
+        # Attach to app.state
+        app.state.config = config
+        app.state.event_bus = event_bus
+        app.state.model_manager = model_manager
+        app.state.registry = registry
+        app.state.sessions = sessions
+        app.state.scheduler = scheduler
+        app.state.model_registry = model_registry
+
+        yield
+
+    app = FastAPI(title="NEKO Server", version="0.1.0", lifespan=lifespan)
+
+    # Middlewares
+    auth_token = os.environ.get("NEKO_AUTH_TOKEN")
+    app.add_middleware(AuthMiddleware, token=auth_token)
+    app.add_middleware(
+        CORSMiddleware,
+        allow_origins=["*"],
+        allow_methods=["*"],
+        allow_headers=["*"],
+    )
+
+    # Routers
+    app.include_router(pages_router)
+    app.include_router(pipeline_router)
+    app.include_router(config_router)
+    app.include_router(events_router)
+
+    return app
+
+
+if __name__ == "__main__":
+    import uvicorn
+    app = create_app()
+    uvicorn.run(app, host="0.0.0.0", port=8080)

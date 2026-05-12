@@ -1,0 +1,198 @@
+"""Config and health API router."""
+from __future__ import annotations
+
+import asyncio
+
+from fastapi import APIRouter, Depends, HTTPException, Request, status
+from fastapi.responses import JSONResponse
+
+from neko.api.dependencies import get_registry, get_model_registry
+from neko.runtime.registry import ProviderRegistry
+from neko.runtime.model_registry import ModelRegistry, ModelStatus
+
+config_router = APIRouter(tags=["config"])
+
+
+@config_router.get("/health")
+async def health():
+    """Return server health status."""
+    return {"status": "ok", "version": "0.1.0"}
+
+
+@config_router.get("/config")
+async def get_config(request: Request):
+    """Return current provider settings."""
+    config = request.app.state.config
+    active = config.active_providers
+    return {
+        "active_providers": {
+            (k.value if hasattr(k, "value") else k): v
+            for k, v in active.items()
+        },
+        "host": config.host,
+        "port": config.port,
+    }
+
+
+@config_router.get("/config/providers")
+async def list_providers(registry: ProviderRegistry = Depends(get_registry)):
+    """Return list of all registered providers with their status."""
+    return [info.model_dump() for info in registry.list_providers()]
+
+
+@config_router.put("/config")
+async def update_config(request: Request, registry: ProviderRegistry = Depends(get_registry)):
+    """Update active providers and save to TOML if config_path is set."""
+    body = await request.json()
+    config = request.app.state.config
+
+    # Apply updates to active_providers
+    from neko.core.enums import PipelineStage
+    updates = body.get("active_providers", {})
+    for stage_key, provider_name in updates.items():
+        try:
+            stage = PipelineStage(stage_key)
+        except ValueError:
+            raise HTTPException(status_code=422, detail=f"Unknown stage '{stage_key}'")
+        try:
+            await registry.set_active(stage, provider_name)
+            config.active_providers[stage] = provider_name
+        except KeyError as exc:
+            raise HTTPException(status_code=422, detail=str(exc))
+
+    # Persist if config_path is set
+    if getattr(config, "config_path", None):
+        config.save()
+
+    return {"status": "updated", "active_providers": {
+        (k.value if hasattr(k, "value") else k): v
+        for k, v in config.active_providers.items()
+    }}
+
+
+# ---------------------------------------------------------------------------
+# Model management
+# ---------------------------------------------------------------------------
+
+
+@config_router.get("/config/models")
+async def list_models(registry: ModelRegistry = Depends(get_model_registry)):
+    """Return all registered models with download status."""
+    return [
+        {
+            "id": entry.id,
+            "repo_id": entry.repo_id,
+            "filename": entry.filename,
+            "stage": entry.stage,
+            "builtin": entry.builtin,
+            "status": entry.status.value,
+            "download_progress": entry.download_progress,
+            "extra_files": entry.extra_files,
+        }
+        for entry in registry.list_all()
+    ]
+
+
+@config_router.post("/config/models", status_code=status.HTTP_201_CREATED)
+async def add_model(request: Request, registry: ModelRegistry = Depends(get_model_registry)):
+    """Register a custom HuggingFace model."""
+    body = await request.json()
+    repo_id = body.get("repo_id")
+    filename = body.get("filename")
+    stage = body.get("stage")
+
+    if not repo_id or not filename or not stage:
+        raise HTTPException(status_code=422, detail="repo_id, filename, and stage are required")
+
+    try:
+        entry = registry.add(repo_id=repo_id, filename=filename, stage=stage)
+    except ValueError as exc:
+        raise HTTPException(status_code=409, detail=str(exc))
+
+    return {
+        "id": entry.id,
+        "repo_id": entry.repo_id,
+        "filename": entry.filename,
+        "stage": entry.stage,
+        "builtin": entry.builtin,
+        "status": entry.status.value,
+        "download_progress": entry.download_progress,
+        "extra_files": entry.extra_files,
+    }
+
+
+@config_router.delete("/config/models/{model_id}", status_code=status.HTTP_204_NO_CONTENT)
+async def delete_model(model_id: str, registry: ModelRegistry = Depends(get_model_registry)):
+    """Remove a user-added model."""
+    try:
+        registry.remove(model_id)
+    except KeyError:
+        raise HTTPException(status_code=404, detail=f"Model '{model_id}' not found")
+    except PermissionError as exc:
+        raise HTTPException(status_code=403, detail=str(exc))
+
+
+@config_router.post("/config/models/{model_id}/download")
+async def download_model(model_id: str, request: Request, registry: ModelRegistry = Depends(get_model_registry)):
+    """Trigger download of a model from HuggingFace."""
+    try:
+        entry = registry.get(model_id)
+    except KeyError:
+        raise HTTPException(status_code=404, detail=f"Model '{model_id}' not found")
+
+    if entry.status in (ModelStatus.READY, ModelStatus.DOWNLOADING):
+        raise HTTPException(status_code=409, detail=f"Model is already {entry.status.value}")
+
+    event_bus = request.app.state.event_bus
+    model_manager = request.app.state.model_manager
+
+    asyncio.create_task(registry.download(model_id, model_manager, event_bus))
+
+    return JSONResponse(
+        status_code=status.HTTP_202_ACCEPTED,
+        content={"status": "downloading", "model_id": model_id},
+    )
+
+
+@config_router.delete("/config/models/{model_id}/cache")
+async def delete_model_cache(
+    model_id: str,
+    registry: ModelRegistry = Depends(get_model_registry),
+):
+    """Delete the cached files for this model from disk.
+
+    Frees ~hundreds of MB to GB depending on the model. The registry
+    entry itself is preserved so built-in models stay available for
+    re-download. Refuses with 409 if a download is currently in flight
+    — caller must cancel first.
+    """
+    try:
+        removed = registry.uncache(model_id)
+    except KeyError:
+        raise HTTPException(status_code=404, detail=f"Model '{model_id}' not found")
+    except ValueError as exc:
+        raise HTTPException(status_code=409, detail=str(exc))
+    return {"status": "uncached" if removed else "not_cached", "model_id": model_id}
+
+
+@config_router.post("/config/models/{model_id}/download/cancel")
+async def cancel_model_download(
+    model_id: str,
+    registry: ModelRegistry = Depends(get_model_registry),
+):
+    """Request cancellation of an in-progress download.
+
+    The cancel takes effect at the next chunk boundary (within a few
+    hundred ms). Partial bytes on disk are preserved so the next
+    download for this model will resume rather than restart.
+    """
+    try:
+        cancelled = registry.cancel(model_id)
+    except KeyError:
+        raise HTTPException(status_code=404, detail=f"Model '{model_id}' not found")
+    if not cancelled:
+        raise HTTPException(
+            status_code=409,
+            detail=f"Model '{model_id}' is not currently downloading",
+        )
+    return {"status": "cancelling", "model_id": model_id}

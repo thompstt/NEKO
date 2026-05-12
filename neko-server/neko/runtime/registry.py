@@ -1,0 +1,176 @@
+"""Provider registry with lazy loading and concurrent-load deduplication."""
+from __future__ import annotations
+
+import asyncio
+from typing import Callable
+
+from neko.core.enums import PipelineStage, ProviderStatus
+from neko.core.models import ProviderInfo
+from neko.providers.base import BaseProvider
+from neko.runtime.event_bus import EventBus
+
+
+ProgressCallback = Callable[[float, str], None]
+
+
+class ProviderRegistry:
+    def __init__(self, event_bus: EventBus) -> None:
+        self._providers: dict[PipelineStage, dict[str, BaseProvider]] = {}
+        self._active: dict[PipelineStage, str] = {}
+        self._loading: dict[str, asyncio.Event] = {}
+        self._event_bus = event_bus
+
+    # ------------------------------------------------------------------
+    # Registration
+    # ------------------------------------------------------------------
+
+    def register(self, provider: BaseProvider) -> None:
+        """Add a provider to the registry under its stage."""
+        stage = provider.stage
+        self._providers.setdefault(stage, {})[provider.name] = provider
+
+    async def set_active(self, stage: PipelineStage, name: str) -> None:
+        """Set the active provider for *stage*.
+
+        If a different provider was previously active for this stage and is
+        loaded, it is unloaded before the new one is activated. Setting the
+        same name twice is a no-op (no unload).
+
+        Raises:
+            KeyError: if *name* is not registered for *stage*.
+        """
+        if name not in self._providers.get(stage, {}):
+            raise KeyError(
+                f"Provider '{name}' is not registered for stage '{stage}'"
+            )
+        prev_name = self._active.get(stage)
+        self._active[stage] = name
+        if prev_name and prev_name != name:
+            prev = self._providers[stage].get(prev_name)
+            if prev is not None and prev.is_loaded:
+                await prev.unload()
+
+    # ------------------------------------------------------------------
+    # Retrieval
+    # ------------------------------------------------------------------
+
+    def get_active_name(self, stage: PipelineStage) -> str | None:
+        """Return the name of the active provider for *stage*, or None."""
+        return self._active.get(stage)
+
+    def get(self, stage: PipelineStage) -> BaseProvider | None:
+        """Return the active provider for *stage* only if it is already loaded."""
+        name = self._active.get(stage)
+        if name is None:
+            return None
+        provider = self._providers.get(stage, {}).get(name)
+        if provider is None or not provider.is_loaded:
+            return None
+        return provider
+
+    async def get_or_load(
+        self,
+        stage: PipelineStage,
+        progress_callback: ProgressCallback | None = None,
+    ) -> BaseProvider:
+        """Return the active provider, loading it first if necessary.
+
+        Concurrent callers for the same provider deduplicate via an
+        asyncio.Event so that ``provider.load()`` is only called once.
+
+        Publishes ``model_loading`` before loading and ``model_loaded``
+        after loading completes.
+        """
+        name = self._active.get(stage)
+        if name is None:
+            raise KeyError(f"No active provider set for stage '{stage}'")
+
+        provider = self._providers.get(stage, {}).get(name)
+        if provider is None:
+            raise KeyError(
+                f"Provider '{name}' not found for stage '{stage}'"
+            )
+
+        if provider.is_loaded:
+            return provider
+
+        load_key = f"{stage.value}:{name}"
+
+        if load_key in self._loading:
+            # Another coroutine is already loading — wait for it.
+            await self._loading[load_key].wait()
+            return provider
+
+        # We are the first caller — create the event and do the load.
+        done_event = asyncio.Event()
+        self._loading[load_key] = done_event
+
+        try:
+            await self._event_bus.publish(
+                "model_loading",
+                {"stage": stage.value, "provider": name},
+            )
+
+            await provider.load(progress_callback)
+
+            await self._event_bus.publish(
+                "model_loaded",
+                {"stage": stage.value, "provider": name},
+            )
+        finally:
+            done_event.set()
+            self._loading.pop(load_key, None)
+
+        return provider
+
+    def start_background_load(self, stage: PipelineStage) -> None:
+        """Schedule a background load for the active provider of *stage*.
+
+        The task runs unawaited; if `provider.load()` raises, the failure
+        would otherwise be invisible to callers that already received 202.
+        Catch any exception here and emit a `model_load_error` event so
+        the client can clear its loading state and surface a message.
+        """
+        async def _load_with_error_event() -> None:
+            try:
+                await self.get_or_load(stage)
+            except Exception as exc:
+                name = self._active.get(stage) or "unknown"
+                await self._event_bus.publish("model_load_error", {
+                    "stage": stage.value,
+                    "provider": name,
+                    "error": f"{type(exc).__name__}: {exc}",
+                })
+                raise
+
+        asyncio.create_task(_load_with_error_event())
+
+    # ------------------------------------------------------------------
+    # Introspection
+    # ------------------------------------------------------------------
+
+    def get_auxiliaries(self, stage: PipelineStage) -> list[BaseProvider]:
+        """Return all non-primary providers registered for *stage*."""
+        providers = self._providers.get(stage, {})
+        return [p for p in providers.values() if getattr(p, "role", "primary") != "primary"]
+
+    def list_providers(self) -> list[ProviderInfo]:
+        """Return ProviderInfo for every registered provider."""
+        infos: list[ProviderInfo] = []
+        for stage, providers in self._providers.items():
+            for name, provider in providers.items():
+                if provider.is_loaded:
+                    status = ProviderStatus.READY
+                elif f"{stage.value}:{name}" in self._loading:
+                    status = ProviderStatus.LOADING
+                else:
+                    status = ProviderStatus.NOT_LOADED
+                infos.append(
+                    ProviderInfo(
+                        name=name,
+                        stage=stage,
+                        resource_type=provider.resource_type,
+                        status=status,
+                    )
+                )
+        return infos

@@ -1,0 +1,16 @@
+host = "0.0.0.0"
+port = 8080
+model_cache_dir = "~/.neko/models"
+sessions_dir = "~/.neko/sessions"
+
+[active_providers]
+detect = "rtdetr-comic"
+ocr = "paddleocr-vl"
+inpaint = "lama"
+translate = "deepl"
+render = "neko-renderer"
+
+[concurrency]
+gpu = 1
+cpu = 4
+network = 8
