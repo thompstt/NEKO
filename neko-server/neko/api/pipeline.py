@@ -102,7 +102,7 @@ async def inpaint(
     result = await _run_stage(page_id, PipelineStage.INPAINT, sessions, scheduler, registry)
     if isinstance(result, JSONResponse):
         return result
-    return {"artifact_url": f"/pages/{page_id}/artifacts/inpaint"}
+    return {"artifact_url": f"/api/pages/{page_id}/artifacts/inpaint"}
 
 
 @pipeline_router.post("/{page_id}/render")
@@ -115,7 +115,7 @@ async def render(
     result = await _run_stage(page_id, PipelineStage.RENDER, sessions, scheduler, registry)
     if isinstance(result, JSONResponse):
         return result
-    return {"artifact_url": f"/pages/{page_id}/artifacts/render"}
+    return {"artifact_url": f"/api/pages/{page_id}/artifacts/render"}
 
 
 @pipeline_router.post("/{page_id}/run-all")

@@ -166,11 +166,27 @@ def create_app(config_path=None, env_file=None) -> FastAPI:
         allow_headers=["*"],
     )
 
-    # Routers
+    # Routers — new /api prefix
+    from fastapi import APIRouter
+    api = APIRouter(prefix="/api")
+    api.include_router(pages_router)
+    api.include_router(pipeline_router)
+    api.include_router(config_router)
+    api.include_router(events_router)
+    app.include_router(api)
+
+    # Legacy routes (backward compat for Swift client)
     app.include_router(pages_router)
     app.include_router(pipeline_router)
     app.include_router(config_router)
     app.include_router(events_router)
+
+    # Serve web frontend if built
+    from pathlib import Path as _Path
+    from starlette.staticfiles import StaticFiles
+    _static = _Path(__file__).resolve().parent.parent.parent / "neko-web" / "dist"
+    if _static.is_dir():
+        app.mount("/", StaticFiles(directory=str(_static), html=True))
 
     return app
 
