@@ -43,6 +43,13 @@ class FakeDownloadManager:
         return self.paths.get((repo, filename), f"/fake/{filename}")
 
 
+class _FakeStdout:
+    """Async stdout stub that returns EOF on first readline()."""
+
+    async def readline(self) -> bytes:
+        return b""
+
+
 class FakeProcess:
     """Stand-in for asyncio.subprocess.Process."""
 
@@ -50,7 +57,7 @@ class FakeProcess:
         self.returncode: int | None = None
         self.terminated = False
         self.killed = False
-        self.stdout = None
+        self.stdout = _FakeStdout()
         self.stderr = None
 
     def terminate(self):
