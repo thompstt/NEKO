@@ -72,3 +72,48 @@ async def test_fetch_parallel_out_of_order(tmp_path: Path, payload: bytes) -> No
     )
 
     assert dest.read_bytes() == payload
+
+
+async def test_fetch_retries_on_503(tmp_path: Path, payload: bytes) -> None:
+    attempts: dict[str, int] = {}
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        rng = request.headers["Range"]
+        attempts[rng] = attempts.get(rng, 0) + 1
+        if attempts[rng] <= 2:
+            return httpx.Response(503)
+        start, end = (int(x) for x in rng.removeprefix("bytes=").split("-"))
+        return httpx.Response(206, content=payload[start : end + 1])
+
+    dest = tmp_path / "f.part"
+    await fetch(
+        client=httpx.AsyncClient(transport=httpx.MockTransport(handler)),
+        url="https://example/file",
+        dest_part=dest,
+        total=len(payload),
+        progress=lambda _: None,
+        cancel_event=threading.Event(),
+        chunk_size=len(payload),  # single chunk
+        max_in_flight=1,
+        _retry_sleep=lambda _s: None,  # disable real sleeps in tests
+    )
+    assert dest.read_bytes() == payload
+    assert attempts["bytes=0-10239"] == 3
+
+
+async def test_fetch_no_retry_on_403(tmp_path: Path) -> None:
+    def handler(_request: httpx.Request) -> httpx.Response:
+        return httpx.Response(403)
+
+    with pytest.raises(httpx.HTTPStatusError):
+        await fetch(
+            client=httpx.AsyncClient(transport=httpx.MockTransport(handler)),
+            url="https://example/file",
+            dest_part=tmp_path / "f.part",
+            total=100,
+            progress=lambda _: None,
+            cancel_event=threading.Event(),
+            chunk_size=100,
+            max_in_flight=1,
+            _retry_sleep=lambda _s: None,
+        )
