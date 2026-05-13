@@ -43,10 +43,44 @@ def _resolve_config_path(cli_path: str | None) -> Path | None:
     return candidate if candidate.exists() else None
 
 
+def _wrap_lifespan_with_banner(app, *, console: Console, host: str, port: int) -> None:
+    """Replace ``app.router.lifespan_context`` with a wrapper that prints the
+    banner after the original lifespan's startup yields control.
+
+    This is more reliable than ``@app.on_event("startup")`` when a lifespan
+    context manager is in use — Starlette skips `on_event` handlers in that
+    case in some versions.
+    """
+    from types import SimpleNamespace
+    from neko import __version__ as version
+
+    original = app.router.lifespan_context
+
+    @asynccontextmanager
+    async def wrapped(app):
+        async with original(app):
+            # Original lifespan startup has completed — registry is populated.
+            snapshots = []
+            registry = app.state.registry
+            config = app.state.config
+            for stage, name in config.active_providers.items():
+                provider = registry._providers.get(stage, {}).get(name)
+                if provider is None:
+                    continue
+                snapshots.append(SimpleNamespace(stage=stage.value, provider=provider))
+            print_banner(
+                console,
+                host=host,
+                port=port,
+                version=version,
+                providers=snapshots,
+            )
+            yield
+
+    app.router.lifespan_context = wrapped
+
+
 def _run_serve(args: argparse.Namespace) -> int:
-    # Implementation completed in Task 6 (banner wiring needs the
-    # wrapped-lifespan approach added there). For now, the CLI just runs
-    # uvicorn with our logging installed.
     import uvicorn
     from neko.main import create_app
     from neko.runtime.config import ServerConfig
@@ -66,10 +100,14 @@ def _run_serve(args: argparse.Namespace) -> int:
 
     if args.reload:
         os.environ["NEKO_CONFIG_PATH"] = str(config_path) if config_path else ""
+        os.environ["NEKO_DISPLAY_HOST"] = host
+        os.environ["NEKO_DISPLAY_PORT"] = str(port)
+        os.environ["NEKO_VERBOSE"] = "1" if args.verbose else "0"
         app_target = "neko.cli:_reload_factory"
         factory = True
     else:
         app = create_app(config_path=config_path)
+        _wrap_lifespan_with_banner(app, console=console, host=host, port=port)
         app_target = app
         factory = False
 
@@ -97,11 +135,20 @@ def _run_serve(args: argparse.Namespace) -> int:
 def _reload_factory():
     """Factory imported by uvicorn workers in --reload mode.
 
-    Banner wiring is added in Task 6. For now this just creates the app.
+    Each reload spawns a fresh worker that re-imports this module, so we
+    re-install logging and re-wrap the lifespan here.
     """
     from neko.main import create_app
     cp = os.environ.get("NEKO_CONFIG_PATH") or None
-    return create_app(config_path=Path(cp) if cp else None)
+    host = os.environ.get("NEKO_DISPLAY_HOST", "0.0.0.0")
+    port = int(os.environ.get("NEKO_DISPLAY_PORT", "8080"))
+    verbose = os.environ.get("NEKO_VERBOSE", "0") == "1"
+
+    install_logging(verbose=verbose)
+    console = Console()
+    app = create_app(config_path=Path(cp) if cp else None)
+    _wrap_lifespan_with_banner(app, console=console, host=host, port=port)
+    return app
 
 
 def main(argv: list[str] | None = None) -> int:
