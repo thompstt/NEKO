@@ -18,6 +18,12 @@ def test_format_duration_large_seconds_no_decimal():
     assert format_duration(412.5) == "412 s"
 
 
+def test_format_duration_rounds_up_into_next_regime():
+    # 0.9995 rounds to 1.0 s (not "1000 ms"); 99.95 rounds to 100 s (not "100.0 s")
+    assert format_duration(0.9995) == "1.0 s"
+    assert format_duration(99.95) == "100 s"
+
+
 def test_truncate_page_id_long():
     assert truncate_page_id("page_a83fbc12-9999-aaaa-bbbb-ccccdddd") == "page_a83f"
 
@@ -49,6 +55,10 @@ def test_icon_for_model_loaded():
 
 def test_icon_for_model_loading():
     assert icon_for("model_loading") == "○"
+
+
+def test_icon_for_loading_progress():
+    assert icon_for("loading_progress") == "○"
 
 
 def test_icon_for_error():

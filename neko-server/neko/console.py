@@ -31,16 +31,30 @@ def icon_for(event_type: str) -> str:
 
 
 def format_duration(seconds: float) -> str:
-    """Render a duration as `<n> ms`, `<n.n> s`, or `<n> s` for >= 100s."""
-    if seconds < 1.0:
-        return f"{int(round(seconds * 1000))} ms"
-    if seconds < 100.0:
-        return f"{seconds:.1f} s"
+    """Render a duration as `<n> ms`, `<n.n> s`, or `<n> s` for >= 100s.
+
+    Boundaries are chosen so the rendered value never crosses regimes,
+    e.g. 0.9995s renders as `1.0 s` (not `1000 ms`), and 99.95s renders
+    as `100 s` (not `100.0 s`).
+    """
+    ms_rounded = int(round(seconds * 1000))
+    if ms_rounded < 1000:
+        return f"{ms_rounded} ms"
+    # Round to one decimal in seconds first, then decide the regime by that
+    # rounded value so the rendered string never mismatches its bucket.
+    s_one_decimal = round(seconds, 1)
+    if s_one_decimal < 100.0:
+        return f"{s_one_decimal:.1f} s"
     return f"{int(round(seconds))} s"
 
 
 def truncate_page_id(page_id: str) -> str:
-    """Show the first 8 characters of the ID (after any `page_` prefix)."""
+    """Shorten *page_id* for compact log display.
+
+    For IDs prefixed with `page_`, returns the prefix plus the first 4
+    characters of the UUID (9 chars total), e.g. `page_a83fbc12-...` →
+    `page_a83f`. For IDs without the prefix, returns the first 8 characters.
+    """
     if page_id.startswith("page_"):
         return "page_" + page_id[len("page_"):][:4]
     return page_id[:8]
