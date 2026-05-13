@@ -16,7 +16,7 @@ from PIL import Image
 from neko.core.enums import BlockType, PipelineStage, RegionType, ResourceType
 from neko.core.models import RecognizedText, TextRegion
 from neko.providers.base import OCRProvider
-from neko.runtime.model_manager import ModelManager
+from neko.runtime.download_manager import DownloadManager
 
 log = logging.getLogger(__name__)
 
@@ -89,8 +89,8 @@ class PaddleOCRVLProvider(OCRProvider):
     SERVER_STARTUP_TIMEOUT_S = 60.0
     SERVER_REQUEST_TIMEOUT_S = 60.0
 
-    def __init__(self, model_manager: ModelManager | None) -> None:
-        self._model_manager = model_manager
+    def __init__(self, downloads: DownloadManager | None) -> None:
+        self._downloads = downloads
         self._proc: asyncio.subprocess.Process | None = None
         self._client: httpx.AsyncClient | None = None
         self._port: int | None = None
@@ -101,16 +101,10 @@ class PaddleOCRVLProvider(OCRProvider):
                 progress_callback(frac, msg)
 
         _progress(0.0, "Downloading PaddleOCR-VL main model")
-        model_path = await self._model_manager.ensure_model(
-            self.HF_REPO_MODEL, self.HF_FILE_MODEL,
-            progress=lambda f, m: _progress(f * 0.45, m),
-        )
+        model_path = await self._downloads.ensure(self.HF_REPO_MODEL, self.HF_FILE_MODEL)
 
         _progress(0.45, "Downloading PaddleOCR-VL mmproj")
-        mmproj_path = await self._model_manager.ensure_model(
-            self.HF_REPO_MODEL, self.HF_FILE_MMPROJ,
-            progress=lambda f, m: _progress(0.45 + f * 0.4, m),
-        )
+        mmproj_path = await self._downloads.ensure(self.HF_REPO_MODEL, self.HF_FILE_MMPROJ)
 
         _progress(0.85, "Starting llama-server")
         port = _pick_free_port(self.SERVER_HOST)

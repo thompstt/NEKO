@@ -21,6 +21,9 @@ from neko.api.events import events_router
 from neko.runtime.config import ServerConfig
 from neko.runtime.event_bus import EventBus
 from neko.runtime.model_manager import ModelManager
+from neko.runtime.model_registry import ModelRegistry
+from neko.runtime.download_manager import DownloadManager
+from neko.runtime import hf_resolver, ranged_transfer
 from neko.runtime.registry import ProviderRegistry
 from neko.pipeline.session import SessionManager
 from neko.pipeline.scheduler import PipelineScheduler
@@ -78,7 +81,7 @@ def create_app(config_path=None, env_file=None) -> FastAPI:
             network=config.network_concurrency,
         )
 
-        # Register all providers (not loaded, just registered)
+        # Provider imports
         from neko.providers.detection.rtdetr_detector import RTDETRDetector
         from neko.providers.detection.google_vision import GoogleVisionDetector
         from neko.providers.detection.ctd_segmenter import CTDSegmenter
@@ -89,29 +92,7 @@ def create_app(config_path=None, env_file=None) -> FastAPI:
         from neko.providers.translation.deepl import DeepLTranslator
         from neko.providers.rendering.neko_renderer import NekoRenderer
 
-        registry.register(RTDETRDetector(model_manager))
-        registry.register(CTDSegmenter(model_manager))
-        registry.register(FontDetector(model_manager))
-        registry.register(GoogleVisionDetector())
-        registry.register(PaddleOCRVLProvider(model_manager))
-        registry.register(LaMaProvider(model_manager))
-        registry.register(StabilityInpainter())
-        registry.register(DeepLTranslator())
-        registry.register(NekoRenderer())
-
-        for stage, name in config.active_providers.items():
-            try:
-                await registry.set_active(stage, name)
-            except KeyError:
-                log.warning(
-                    "Configured provider '%s' for stage '%s' is not registered; "
-                    "stage will have no active provider until reconfigured.",
-                    name, stage.value,
-                )
-
-        # Model registry
-        from neko.runtime.model_registry import ModelRegistry
-
+        # Model registry: builtin entries that the UI can offer for download
         model_registry = ModelRegistry(cache_dir=Path(config.model_cache_dir).expanduser())
         model_registry.add(
             repo_id="ogkalu/comic-text-and-bubble-detector",
@@ -143,6 +124,38 @@ def create_app(config_path=None, env_file=None) -> FastAPI:
             extra_files=[PaddleOCRVLProvider.HF_FILE_MMPROJ],
         )
 
+        # Download manager — handles HuggingFace downloads with parallel
+        # ranged transfers, resume across restarts, and an SSE-driven UI.
+        download_manager = DownloadManager(
+            cache_dir=Path(config.model_cache_dir).expanduser(),
+            event_bus=event_bus,
+            registry=model_registry,
+            resolver=hf_resolver,
+            transfer=ranged_transfer.fetch,
+        )
+        await download_manager.start()
+
+        # Register all providers (not loaded, just registered)
+        registry.register(RTDETRDetector(model_manager))
+        registry.register(CTDSegmenter(model_manager))
+        registry.register(FontDetector(model_manager))
+        registry.register(GoogleVisionDetector())
+        registry.register(PaddleOCRVLProvider(downloads=download_manager))
+        registry.register(LaMaProvider(model_manager))
+        registry.register(StabilityInpainter())
+        registry.register(DeepLTranslator())
+        registry.register(NekoRenderer())
+
+        for stage, name in config.active_providers.items():
+            try:
+                await registry.set_active(stage, name)
+            except KeyError:
+                log.warning(
+                    "Configured provider '%s' for stage '%s' is not registered; "
+                    "stage will have no active provider until reconfigured.",
+                    name, stage.value,
+                )
+
         # Attach to app.state
         app.state.config = config
         app.state.event_bus = event_bus
@@ -151,8 +164,12 @@ def create_app(config_path=None, env_file=None) -> FastAPI:
         app.state.sessions = sessions
         app.state.scheduler = scheduler
         app.state.model_registry = model_registry
+        app.state.download_manager = download_manager
 
-        yield
+        try:
+            yield
+        finally:
+            await download_manager.shutdown()
 
     app = FastAPI(title="NEKO Server", version="0.1.0", lifespan=lifespan)
 
