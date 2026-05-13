@@ -488,8 +488,8 @@ final class WorkspaceViewModel {
         case .stageCompleted(_, let stage):
             stageProgress.removeValue(forKey: stage)
 
-        case .modelDownloadProgress, .modelDownloadComplete,
-             .modelDownloadCancelled, .modelDownloadError:
+        case .downloadQueued, .downloadStarted, .downloadProgress,
+             .downloadComplete, .downloadCancelled, .downloadError:
             break
 
         case .keepalive:
