@@ -46,6 +46,11 @@ class DeepLTranslator(TranslatorProvider):
 
     async def translate(self, texts: list[RecognizedText]) -> list[TranslatedText]:
         non_empty_indices = [i for i, t in enumerate(texts) if t.text and t.text.strip()]
+        if not non_empty_indices:
+            return [
+                TranslatedText(original=texts[i], translated_text="")
+                for i in range(len(texts))
+            ]
         results: list[str] = [""] * len(texts)
 
         url = self._endpoint()

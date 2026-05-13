@@ -138,3 +138,84 @@ class TestDeepLTranslate:
             await p.load()
             with pytest.raises(RuntimeError, match="DeepL"):
                 await p.translate([_make_text("hello")])
+
+    @pytest.mark.asyncio
+    async def test_retries_once_on_429_then_succeeds(self):
+        call_count = {"n": 0}
+
+        async def fake_post(self, url, *args, **kwargs):
+            call_count["n"] += 1
+            resp = MagicMock(spec=httpx.Response)
+            if call_count["n"] == 1:
+                resp.status_code = 429
+                resp.text = "rate limited"
+                return resp
+            sent = kwargs["json"]["text"]
+            resp.status_code = 200
+            resp.json = MagicMock(return_value={"translations": [{"text": f"EN:{t}"} for t in sent]})
+            return resp
+
+        with patch.object(httpx.AsyncClient, "post", fake_post), patch("asyncio.sleep", AsyncMock()):
+            p = DeepLTranslator(api_key="abc:fx")
+            await p.load()
+            out = await p.translate([_make_text("hello")])
+
+        assert call_count["n"] == 2
+        assert out[0].translated_text == "EN:hello"
+
+    @pytest.mark.asyncio
+    async def test_retries_once_on_httpx_error_then_succeeds(self):
+        call_count = {"n": 0}
+
+        async def fake_post(self, url, *args, **kwargs):
+            call_count["n"] += 1
+            if call_count["n"] == 1:
+                raise httpx.ConnectError("boom")
+            sent = kwargs["json"]["text"]
+            resp = MagicMock(spec=httpx.Response)
+            resp.status_code = 200
+            resp.json = MagicMock(return_value={"translations": [{"text": f"EN:{t}"} for t in sent]})
+            return resp
+
+        with patch.object(httpx.AsyncClient, "post", fake_post), patch("asyncio.sleep", AsyncMock()):
+            p = DeepLTranslator(api_key="abc:fx")
+            await p.load()
+            out = await p.translate([_make_text("hello")])
+
+        assert call_count["n"] == 2
+        assert out[0].translated_text == "EN:hello"
+
+    @pytest.mark.asyncio
+    async def test_empty_input_list_returns_empty_without_http(self):
+        called = {"n": 0}
+
+        async def fake_post(self, url, *args, **kwargs):
+            called["n"] += 1
+            resp = MagicMock(spec=httpx.Response)
+            resp.status_code = 200
+            resp.json = MagicMock(return_value={"translations": []})
+            return resp
+
+        with patch.object(httpx.AsyncClient, "post", fake_post):
+            p = DeepLTranslator(api_key="abc:fx")
+            await p.load()
+            out = await p.translate([])
+
+        assert out == []
+        assert called["n"] == 0
+
+    @pytest.mark.asyncio
+    async def test_all_whitespace_inputs_skip_http(self):
+        called = {"n": 0}
+
+        async def fake_post(self, url, *args, **kwargs):
+            called["n"] += 1
+            return MagicMock(spec=httpx.Response)
+
+        with patch.object(httpx.AsyncClient, "post", fake_post):
+            p = DeepLTranslator(api_key="abc:fx")
+            await p.load()
+            out = await p.translate([_make_text(""), _make_text("   ")])
+
+        assert called["n"] == 0
+        assert [t.translated_text for t in out] == ["", ""]
