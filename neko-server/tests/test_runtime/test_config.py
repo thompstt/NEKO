@@ -200,6 +200,33 @@ class TestSessionsDir:
         assert data["sessions_dir"] == "/custom/path"
 
 
+def test_config_loads_font_path_from_toml(tmp_path: Path):
+    toml_file = tmp_path / "config.toml"
+    with open(toml_file, "wb") as f:
+        tomli_w.dump({"font_path": "/some/path.ttf"}, f)
+    cfg = ServerConfig(config_path=toml_file)
+    assert cfg.font_path == "/some/path.ttf"
+
+
+def test_config_save_round_trips_font_path(tmp_path: Path):
+    toml_file = tmp_path / "config.toml"
+    cfg = ServerConfig(config_path=toml_file)
+    cfg.font_path = "/x.ttf"
+    cfg.save()
+    cfg2 = ServerConfig(config_path=toml_file)
+    assert cfg2.font_path == "/x.ttf"
+
+
+def test_config_save_omits_font_path_when_none(tmp_path: Path):
+    toml_file = tmp_path / "config.toml"
+    cfg = ServerConfig(config_path=toml_file)
+    assert cfg.font_path is None
+    cfg.save()
+    with open(toml_file, "rb") as f:
+        data = tomli.load(f)
+    assert "font_path" not in data
+
+
 def test_config_has_google_and_font_fields():
     from neko.runtime.config import ServerConfig
     cfg = ServerConfig()

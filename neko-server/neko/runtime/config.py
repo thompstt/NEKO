@@ -76,7 +76,7 @@ class ServerConfig(BaseSettings):
                 toml_data = tomli.load(f)
 
         # Map flat TOML keys into data (without overriding already-set values)
-        for key in ("host", "port", "model_cache_dir", "sessions_dir"):
+        for key in ("host", "port", "model_cache_dir", "sessions_dir", "font_path"):
             if key in toml_data and key not in data:
                 data[key] = toml_data[key]
 
@@ -126,6 +126,8 @@ class ServerConfig(BaseSettings):
                 "network": self.network_concurrency,
             },
         }
+        if self.font_path is not None:
+            data["font_path"] = self.font_path
 
         self.config_path.parent.mkdir(parents=True, exist_ok=True)
         with open(self.config_path, "wb") as f:
