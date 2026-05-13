@@ -48,6 +48,16 @@ acceleration.
 ## Running
 
 ```bash
+neko serve --reload
+```
+
+Add `--verbose` (or `-v`) for HTTP access logs, debug output, and the
+llama-server subprocess stream. Use `--port 9000`, `--host 127.0.0.1`, or
+`--config path/to/neko-config.toml` to override defaults.
+
+The bare uvicorn command still works (without the banner / styled logs):
+
+```bash
 uvicorn neko.main:create_app --factory --reload --port 8080
 ```
 

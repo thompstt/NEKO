@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import asyncio
 import logging
+import time
 from typing import Any, Callable
 
 import numpy as np
@@ -204,6 +205,7 @@ class PipelineScheduler:
         provider = await self._registry.get_or_load(stage, provider_progress)
         semaphore = self._semaphores[provider.resource_type]
 
+        start = time.perf_counter()
         async with semaphore:
             result = await self._dispatch(stage, session)
 
@@ -215,6 +217,18 @@ class PipelineScheduler:
                 result = await self._run_detect_auxiliaries(result, session.image, auxiliaries)
 
         await self._sessions.persist_stage(page_id, stage, result)
+        duration_ms = (time.perf_counter() - start) * 1000.0
+
+        log.info(
+            "stage.complete",
+            extra={
+                "event_type": "stage.complete",
+                "stage": stage.value,
+                "page_id": page_id,
+                "duration_ms": duration_ms,
+                "detail": _stage_detail(stage, result),
+            },
+        )
         return result
 
     async def run_all(
@@ -223,10 +237,20 @@ class PipelineScheduler:
         progress: StageProgressCallback | None = None,
     ) -> None:
         session = self._sessions.get(page_id)
+        start = time.perf_counter()
         for stage in STAGE_ORDER:
             if stage in session.artifacts:
                 continue
             await self.run_stage(page_id, stage, progress)
+        duration_ms = (time.perf_counter() - start) * 1000.0
+        log.info(
+            "page.complete",
+            extra={
+                "event_type": "page.complete",
+                "page_id": page_id,
+                "duration_ms": duration_ms,
+            },
+        )
 
 
 def _attach_font_hints(
@@ -239,3 +263,14 @@ def _attach_font_hints(
         region.model_copy(update={"font_hints": hint})
         for region, hint in zip(regions, hints)
     ]
+
+
+def _stage_detail(stage: PipelineStage, result: Any) -> str:
+    """Format the trailing detail column for a stage.complete log line."""
+    if stage == PipelineStage.DETECT and hasattr(result, "regions"):
+        return f"{len(result.regions)} regions"
+    if stage == PipelineStage.OCR and isinstance(result, list):
+        return f"{len(result)} texts"
+    if stage == PipelineStage.TRANSLATE and isinstance(result, list):
+        return f"{len(result)} texts"
+    return ""

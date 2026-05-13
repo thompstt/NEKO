@@ -2,6 +2,8 @@
 from __future__ import annotations
 
 import asyncio
+import logging
+import time
 from typing import Callable
 
 from neko.core.enums import PipelineStage, ProviderStatus
@@ -10,7 +12,43 @@ from neko.providers.base import BaseProvider
 from neko.runtime.event_bus import EventBus
 
 
+log = logging.getLogger(__name__)
+
+
 ProgressCallback = Callable[[float, str], None]
+
+
+def _throttled_progress(
+    stage_value: str,
+    provider_name: str,
+    underlying: ProgressCallback | None,
+    interval: float = 0.2,
+) -> ProgressCallback:
+    """Wrap *underlying* to (a) call it as before and (b) emit a throttled log.
+
+    The progress message is logged under the ``progress_msg`` key in ``extra``
+    because Python's ``logging`` reserves the ``msg`` attribute name.
+    """
+    last_emit: list[float] = [0.0]
+
+    def _wrapped(frac: float, msg: str) -> None:
+        if underlying is not None:
+            underlying(frac, msg)
+        now = time.monotonic()
+        if now - last_emit[0] >= interval or frac >= 1.0:
+            last_emit[0] = now
+            log.info(
+                "loading_progress",
+                extra={
+                    "event_type": "loading_progress",
+                    "stage": stage_value,
+                    "provider": provider_name,
+                    "frac": frac,
+                    "progress_msg": msg,
+                },
+            )
+
+    return _wrapped
 
 
 class ProviderRegistry:
@@ -105,14 +143,35 @@ class ProviderRegistry:
         done_event = asyncio.Event()
         self._loading[load_key] = done_event
 
+        wrapped_progress = _throttled_progress(stage.value, name, progress_callback)
+
         try:
+            log.info(
+                "model_loading",
+                extra={
+                    "event_type": "model_loading",
+                    "stage": stage.value,
+                    "provider": name,
+                },
+            )
             await self._event_bus.publish(
                 "model_loading",
                 {"stage": stage.value, "provider": name},
             )
 
-            await provider.load(progress_callback)
+            start = time.perf_counter()
+            await provider.load(wrapped_progress)
+            duration_ms = (time.perf_counter() - start) * 1000.0
 
+            log.info(
+                "model_loaded",
+                extra={
+                    "event_type": "model_loaded",
+                    "stage": stage.value,
+                    "provider": name,
+                    "duration_ms": duration_ms,
+                },
+            )
             await self._event_bus.publish(
                 "model_loaded",
                 {"stage": stage.value, "provider": name},
@@ -148,6 +207,16 @@ class ProviderRegistry:
     # ------------------------------------------------------------------
     # Introspection
     # ------------------------------------------------------------------
+
+    def get_registered(self, stage: PipelineStage, name: str) -> BaseProvider | None:
+        """Return the provider registered under *stage* with *name*, regardless
+        of load state. Returns None if no such provider is registered.
+
+        Use this for snapshots that need to inspect any registered provider
+        (loaded or not), e.g., the startup banner. Use ``get(stage)`` instead
+        if you need the active, loaded provider.
+        """
+        return self._providers.get(stage, {}).get(name)
 
     def get_auxiliaries(self, stage: PipelineStage) -> list[BaseProvider]:
         """Return all non-primary providers registered for *stage*."""

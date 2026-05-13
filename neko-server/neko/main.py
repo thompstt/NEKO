@@ -88,6 +88,7 @@ def create_app(config_path=None, env_file=None) -> FastAPI:
         from neko.providers.inpainting.lama import LaMaProvider
         from neko.providers.inpainting.stability import StabilityInpainter
         from neko.providers.translation.deepl import DeepLTranslator
+        from neko.providers.translation.google_translate import GoogleTranslator
         from neko.providers.rendering.neko_renderer import NekoRenderer
 
         # Model registry: builtin entries that the UI can offer for download
@@ -147,7 +148,11 @@ def create_app(config_path=None, env_file=None) -> FastAPI:
         registry.register(PaddleOCRVLProvider(downloads=download_manager))
         registry.register(LaMaProvider(downloads=download_manager))
         registry.register(StabilityInpainter())
-        registry.register(DeepLTranslator())
+        registry.register(DeepLTranslator(api_key=config.deepl_api_key))
+        registry.register(GoogleTranslator(
+            credentials_path=config.google_application_credentials,
+            project_id=config.google_project_id,
+        ))
         registry.register(NekoRenderer())
 
         for stage, name in config.active_providers.items():
@@ -193,9 +198,3 @@ def create_app(config_path=None, env_file=None) -> FastAPI:
     app.include_router(events_router)
 
     return app
-
-
-if __name__ == "__main__":
-    import uvicorn
-    app = create_app()
-    uvicorn.run(app, host="0.0.0.0", port=8080)
