@@ -161,7 +161,7 @@ def create_app(config_path=None, env_file=None) -> FastAPI:
             credentials_path=config.google_application_credentials,
             project_id=config.google_project_id,
         ))
-        registry.register(NekoRenderer())
+        registry.register(NekoRenderer(font_path=config.font_path))
 
         for stage, name in config.active_providers.items():
             try:
