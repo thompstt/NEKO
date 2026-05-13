@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import asyncio
 import threading
+import time
 from pathlib import Path
 from typing import Awaitable, Callable, Protocol
 
@@ -98,6 +99,8 @@ class DownloadManager:
                 idx += 1
 
     async def _run_one(self, entry: ModelEntry) -> None:
+        from neko.runtime.ranged_transfer import SpeedEma
+
         entry.status = ModelStatus.DOWNLOADING
         entry.queue_position = None
         await self._bus.publish("download_started", {"model_id": entry.id})
@@ -105,23 +108,60 @@ class DownloadManager:
         cancel_event = threading.Event()
         self._cancel_events[entry.id] = cancel_event
 
+        total_bytes = 0
+        downloaded_bytes = 0
+        last_pct = -1
+        ema = SpeedEma(time_constant_s=5.0)
+
+        async def _publish(progress_frac: float) -> None:
+            await self._bus.publish("download_progress", {
+                "model_id": entry.id,
+                "progress": progress_frac,
+                "downloaded": downloaded_bytes,
+                "total": total_bytes,
+                "speed_bps": ema.bps,
+            })
+
+        # First pass: resolve all files to learn total_bytes.
+        resolved_all: list[ResolvedFile] = []
+        for filename in entry.all_files:
+            r = await self._resolver.resolve(entry.repo_id, filename, self._cache_dir)
+            resolved_all.append(r)
+            total_bytes += r.size
+        entry.download_progress = 0.0
+        await _publish(0.0)
+
         try:
-            for filename in entry.all_files:
-                resolved = await self._resolver.resolve(entry.repo_id, filename, self._cache_dir)
+            for resolved in resolved_all:
                 if self._resolver.is_cached(resolved):
+                    downloaded_bytes += resolved.size
                     continue
                 part = resolved.blob_path.with_suffix(resolved.blob_path.suffix + ".part")
+
+                def on_bytes(n: int) -> None:
+                    nonlocal downloaded_bytes, last_pct
+                    downloaded_bytes += n
+                    ema.observe(n, time.monotonic())
+                    frac = downloaded_bytes / total_bytes if total_bytes else 0.0
+                    entry.download_progress = frac
+                    pct = int(frac * 100)
+                    if pct != last_pct:
+                        last_pct = pct
+                        asyncio.create_task(_publish(frac))
+
                 await self._transfer(
                     client=self._client,
                     url=resolved.url,
                     dest_part=part,
                     total=resolved.size,
-                    progress=lambda n, _e=entry: None,  # throttled publish wired in Task 12
+                    progress=on_bytes,
                     cancel_event=cancel_event,
                 )
                 await self._resolver.commit(resolved, part)
 
             entry.status = ModelStatus.READY
+            entry.download_progress = None
+            await _publish(1.0)
             await self._bus.publish("download_complete", {"model_id": entry.id})
         except Exception as exc:
             from neko.runtime.ranged_transfer import DownloadCancelled
@@ -147,3 +187,26 @@ class DownloadManager:
             return False
         ev.set()
         return True
+
+    async def ensure(self, repo_id: str, filename: str) -> Path:
+        resolved = await self._resolver.resolve(repo_id, filename, self._cache_dir)
+        if self._resolver.is_cached(resolved):
+            return resolved.blob_path
+
+        # Find the registered entry for this (repo, file) and enqueue it.
+        target: ModelEntry | None = None
+        for entry in self._registry.list_all():
+            if entry.repo_id == repo_id and filename in entry.all_files:
+                target = entry
+                break
+        if target is None:
+            raise KeyError(f"No registered model for {repo_id}/{filename}")
+
+        if target.status not in (ModelStatus.QUEUED, ModelStatus.DOWNLOADING):
+            await self.enqueue(target)
+        # Wait until status flips out of QUEUED/DOWNLOADING.
+        while target.status in (ModelStatus.QUEUED, ModelStatus.DOWNLOADING):
+            await asyncio.sleep(0.05)
+        if target.status != ModelStatus.READY:
+            raise RuntimeError(f"Download for {target.id} did not complete cleanly")
+        return resolved.blob_path

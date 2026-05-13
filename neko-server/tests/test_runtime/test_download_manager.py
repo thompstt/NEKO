@@ -175,3 +175,52 @@ async def test_bad_download_does_not_poison_queue(tmp_path: Path) -> None:
     assert registry.get(a.id).status == ModelStatus.NOT_DOWNLOADED
     assert registry.get(b.id).status == ModelStatus.READY
     await mgr.shutdown()
+
+
+async def test_ensure_returns_immediately_if_cached(tmp_path: Path) -> None:
+    bus = EventBus()
+    registry = ModelRegistry(cache_dir=tmp_path)
+    resolver = FakeResolver(tmp_path)
+    # Pre-cache the file
+    pre = await resolver.resolve("org/x", "m.bin", tmp_path)
+    pre.blob_path.parent.mkdir(parents=True, exist_ok=True)
+    pre.blob_path.write_bytes(b"x" * 100)
+
+    mgr = DownloadManager(
+        cache_dir=tmp_path, event_bus=bus, registry=registry,
+        resolver=resolver, transfer=FakeTransfer().fetch,
+    )
+    path = await mgr.ensure("org/x", "m.bin")
+    assert path == pre.blob_path
+    await mgr.shutdown()
+
+
+async def test_progress_throttled_to_integer_percent(tmp_path: Path) -> None:
+    bus = EventBus()
+    registry = ModelRegistry(cache_dir=tmp_path)
+    a = registry.add(repo_id="org/a", filename="m.bin", stage="ocr")
+    queue = bus.subscribe()
+
+    class StreamingTransfer:
+        async def fetch(self, *, total, progress, **_):
+            # 100 calls of total/100 bytes each
+            for _ in range(100):
+                progress(total // 100)
+
+    mgr = DownloadManager(
+        cache_dir=tmp_path, event_bus=bus, registry=registry,
+        resolver=FakeResolver(tmp_path), transfer=StreamingTransfer().fetch,
+    )
+    await mgr.start()
+    await mgr.enqueue(a)
+    for _ in range(50):
+        if registry.get(a.id).status == ModelStatus.READY:
+            break
+        await asyncio.sleep(0.05)
+
+    events: list[dict] = []
+    while not queue.empty():
+        events.append(await queue.get())
+    pct = [e for e in events if e.get("type") == "download_progress"]
+    assert 95 <= len(pct) <= 101  # ~one per integer-percent
+    await mgr.shutdown()
