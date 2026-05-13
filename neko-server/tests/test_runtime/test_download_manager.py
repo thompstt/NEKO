@@ -144,3 +144,34 @@ async def test_cancel_in_flight(tmp_path: Path) -> None:
 
     assert registry.get(a.id).status == ModelStatus.NOT_DOWNLOADED
     await mgr.shutdown()
+
+
+async def test_bad_download_does_not_poison_queue(tmp_path: Path) -> None:
+    bus = EventBus()
+    registry = ModelRegistry(cache_dir=tmp_path)
+    a = registry.add(repo_id="org/a", filename="m.bin", stage="ocr")
+    b = registry.add(repo_id="org/b", filename="m.bin", stage="ocr")
+
+    class FlakyTransfer:
+        async def fetch(self, *, url, dest_part, total, progress, **_):
+            if "org/a" in url:
+                raise RuntimeError("boom")
+            dest_part.parent.mkdir(parents=True, exist_ok=True)
+            dest_part.write_bytes(b"x" * total)
+            progress(total)
+
+    mgr = DownloadManager(
+        cache_dir=tmp_path, event_bus=bus, registry=registry,
+        resolver=FakeResolver(tmp_path), transfer=FlakyTransfer().fetch,
+    )
+    await mgr.start()
+    await mgr.enqueue(a)
+    await mgr.enqueue(b)
+    for _ in range(50):
+        if registry.get(b.id).status == ModelStatus.READY:
+            break
+        await asyncio.sleep(0.05)
+
+    assert registry.get(a.id).status == ModelStatus.NOT_DOWNLOADED
+    assert registry.get(b.id).status == ModelStatus.READY
+    await mgr.shutdown()
