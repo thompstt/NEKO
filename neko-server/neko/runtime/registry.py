@@ -149,6 +149,16 @@ class ProviderRegistry:
     # Introspection
     # ------------------------------------------------------------------
 
+    def get_registered(self, stage: PipelineStage, name: str) -> BaseProvider | None:
+        """Return the provider registered under *stage* with *name*, regardless
+        of load state. Returns None if no such provider is registered.
+
+        Use this for snapshots that need to inspect any registered provider
+        (loaded or not), e.g., the startup banner. Use ``get(stage)`` instead
+        if you need the active, loaded provider.
+        """
+        return self._providers.get(stage, {}).get(name)
+
     def get_auxiliaries(self, stage: PipelineStage) -> list[BaseProvider]:
         """Return all non-primary providers registered for *stage*."""
         providers = self._providers.get(stage, {})

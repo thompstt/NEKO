@@ -64,7 +64,7 @@ def _wrap_lifespan_with_banner(app, *, console: Console, host: str, port: int) -
             registry = app.state.registry
             config = app.state.config
             for stage, name in config.active_providers.items():
-                provider = registry._providers.get(stage, {}).get(name)
+                provider = registry.get_registered(stage, name)
                 if provider is None:
                     continue
                 snapshots.append(SimpleNamespace(stage=stage.value, provider=provider))
