@@ -219,3 +219,39 @@ async def test_fetch_ignores_corrupt_sidecar(tmp_path: Path, payload: bytes) -> 
     )
 
     assert dest.read_bytes() == payload  # all 10 chunks fetched
+
+
+async def test_fetch_disk_space_preflight(tmp_path: Path, monkeypatch) -> None:
+    from neko.runtime.ranged_transfer import InsufficientDiskSpace
+
+    class FakeUsage:
+        total = free = used = 0
+        def __init__(self, free_bytes: int):
+            self.free = free_bytes
+
+    monkeypatch.setattr(
+        "neko.runtime.ranged_transfer.shutil.disk_usage",
+        lambda _path: FakeUsage(1_000),  # 1 KB free
+    )
+
+    with pytest.raises(InsufficientDiskSpace):
+        await fetch(
+            client=httpx.AsyncClient(transport=httpx.MockTransport(lambda r: httpx.Response(500))),
+            url="https://example/file",
+            dest_part=tmp_path / "f.part",
+            total=10_000_000,  # 10 MB needed
+            progress=lambda _: None,
+            cancel_event=threading.Event(),
+        )
+
+
+def test_speed_ema_smooths() -> None:
+    from neko.runtime.ranged_transfer import SpeedEma
+
+    ema = SpeedEma(time_constant_s=5.0)
+    now = 0.0
+    # 1 MB/s steady → ema converges
+    for _ in range(50):
+        now += 0.1
+        ema.observe(bytes_added=100_000, now=now)
+    assert 900_000 < ema.bps < 1_100_000

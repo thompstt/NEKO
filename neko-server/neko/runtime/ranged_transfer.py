@@ -4,6 +4,7 @@ from __future__ import annotations
 import asyncio
 import json
 import os
+import shutil
 import tempfile
 import threading
 from pathlib import Path
@@ -14,6 +15,37 @@ import httpx
 
 class DownloadCancelled(Exception):
     """Raised when cancel_event is set between chunks."""
+
+
+class InsufficientDiskSpace(Exception):
+    """Raised when the destination volume lacks space for the download."""
+
+
+class SpeedEma:
+    """Bytes/sec EMA with the given time constant."""
+
+    def __init__(self, time_constant_s: float = 5.0) -> None:
+        self._tc = time_constant_s
+        self._bps = 0.0
+        self._last: float | None = None
+
+    def observe(self, bytes_added: int, now: float) -> None:
+        if self._last is None:
+            self._last = now
+            return
+        dt = max(now - self._last, 1e-6)
+        instant = bytes_added / dt
+        if self._bps == 0.0:
+            # Seed with the first real measurement so convergence isn't delayed.
+            self._bps = instant
+        else:
+            alpha = dt / (self._tc + dt)
+            self._bps = alpha * instant + (1 - alpha) * self._bps
+        self._last = now
+
+    @property
+    def bps(self) -> float:
+        return self._bps
 
 
 _RETRYABLE_STATUS = {408, 429, 500, 502, 503, 504}
@@ -83,6 +115,11 @@ async def fetch(
 ) -> None:
     """Download `total` bytes of `url` into `dest_part`."""
     dest_part.parent.mkdir(parents=True, exist_ok=True)
+    free = shutil.disk_usage(dest_part.parent).free
+    if free < int(total * 1.05):
+        raise InsufficientDiskSpace(
+            f"Need {int(total * 1.05)} bytes ({total} + 5% headroom), have {free}",
+        )
     # Don't truncate if a .part already exists at the expected size:
     # the bytes for already-completed chunks must be preserved.
     if not (dest_part.exists() and dest_part.stat().st_size == total):
