@@ -19,7 +19,7 @@ _DEFAULT_PROVIDERS: dict[PipelineStage, str] = {
     PipelineStage.DETECT: "rtdetr-comic",
     PipelineStage.OCR: "paddleocr-vl",
     PipelineStage.TRANSLATE: "deepl",
-    PipelineStage.INPAINT: "lama",
+    PipelineStage.INPAINT: "aot",
     PipelineStage.RENDER: "neko-renderer",
 }
 

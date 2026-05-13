@@ -86,6 +86,7 @@ def create_app(config_path=None, env_file=None) -> FastAPI:
         from neko.providers.detection.font_detector import FontDetector
         from neko.providers.ocr.paddle_ocr_vl import PaddleOCRVLProvider
         from neko.providers.inpainting.lama import LaMaProvider
+        from neko.providers.inpainting.aot import AOTProvider
         from neko.providers.inpainting.stability import StabilityInpainter
         from neko.providers.translation.deepl import DeepLTranslator
         from neko.providers.translation.google_translate import GoogleTranslator
@@ -114,6 +115,12 @@ def create_app(config_path=None, env_file=None) -> FastAPI:
         model_registry.add(
             repo_id=LaMaProvider.HF_REPO,
             filename=LaMaProvider.HF_FILE,
+            stage="inpaint",
+            builtin=True,
+        )
+        model_registry.add(
+            repo_id=AOTProvider.HF_REPO,
+            filename=AOTProvider.HF_FILE,
             stage="inpaint",
             builtin=True,
         )
@@ -147,6 +154,7 @@ def create_app(config_path=None, env_file=None) -> FastAPI:
         registry.register(GoogleVisionDetector())
         registry.register(PaddleOCRVLProvider(downloads=download_manager))
         registry.register(LaMaProvider(downloads=download_manager))
+        registry.register(AOTProvider(downloads=download_manager))
         registry.register(StabilityInpainter())
         registry.register(DeepLTranslator(api_key=config.deepl_api_key))
         registry.register(GoogleTranslator(
