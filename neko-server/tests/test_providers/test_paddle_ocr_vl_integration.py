@@ -4,12 +4,13 @@ Run with: pytest -m slow tests/test_providers/test_paddle_ocr_vl_integration.py
 
 Skips automatically if:
   - No system Japanese font is available to generate the fixture.
-  - llama-cpp-python isn't installed.
+  - The `llama-server` binary is not on PATH (install via `brew install llama.cpp`).
 """
 from __future__ import annotations
 
 import io
 import re
+import shutil
 from pathlib import Path
 
 import pytest
@@ -60,10 +61,10 @@ def smoke_image_and_text() -> tuple[bytes, str]:
 
 @pytest.fixture(scope="module")
 def loaded_provider() -> PaddleOCRVLProvider:
-    try:
-        import llama_cpp  # noqa: F401
-    except ImportError:
-        pytest.skip("llama-cpp-python not installed.")
+    if shutil.which("llama-server") is None:
+        pytest.skip(
+            "`llama-server` binary not on PATH; install with `brew install llama.cpp`."
+        )
     cache_dir = Path.home() / ".neko" / "models"
     cache_dir.mkdir(parents=True, exist_ok=True)
     event_bus = EventBus()

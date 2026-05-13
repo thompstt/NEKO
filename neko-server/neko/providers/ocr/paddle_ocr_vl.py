@@ -50,12 +50,13 @@ def _default_n_gpu_layers() -> int:
     the llama-server subprocess crashes on the first inference call.
     Force CPU on those hosts.
 
-    Returns -1 (all layers on GPU) on Apple Silicon and on non-macOS
-    hosts, 0 (CPU only) on Intel Macs.
+    Returns 999 (all layers on GPU) on Apple Silicon and on non-macOS
+    hosts, 0 (CPU only) on Intel Macs. ``llama-server`` treats any value
+    >= n_layers as "offload everything"; 999 is the idiomatic sentinel.
     """
     if platform.system() == "Darwin" and platform.machine() != "arm64":
         return 0
-    return -1
+    return 999
 
 
 def _pick_free_port(host: str) -> int:
@@ -132,21 +133,27 @@ class PaddleOCRVLProvider(OCRProvider):
             n_gpu_layers, platform.system(), platform.machine(),
         )
         argv = [
-            "python", "-m", "llama_cpp.server",
+            "llama-server",
             "--model", str(model_path),
-            "--clip_model_path", str(mmproj_path),
+            "--mmproj", str(mmproj_path),
             "--host", self.SERVER_HOST,
             "--port", str(port),
-            "--n_gpu_layers", str(n_gpu_layers),
-            "--n_ctx", "4096",
+            "-ngl", str(n_gpu_layers),
+            "-c", "4096",
+            # Single inference slot. ``llama-server`` defaults to 4 parallel
+            # slots and splits the ``-c`` budget across them — each slot would
+            # only see 1024 tokens, not enough for image (~900 tokens) + prompt
+            # + output. We issue one request at a time anyway; future
+            # ``asyncio.gather`` would bump this alongside ``-c``.
+            "-np", "1",
         ]
         # Pipe stdout/stderr and continuously drain via _drain_subprocess.
-        # llama_cpp.server writes model-load progress to stderr, and the OS
-        # pipe buffer (~64KB on macOS) fills quickly during model load —
-        # without an active reader the subprocess deadlocks before binding
-        # the port. The drain task forwards each line to a
-        # ``neko.subprocess.<label>`` logger at DEBUG so the Rich handler can
-        # filter it out by default and surface it in verbose mode.
+        # llama-server writes model-load progress to stderr, and the OS pipe
+        # buffer (~64KB on macOS) fills quickly during model load — without
+        # an active reader the subprocess deadlocks before binding the port.
+        # The drain task forwards each line to a ``neko.subprocess.<label>``
+        # logger at DEBUG so the Rich handler can filter it out by default
+        # and surface it in verbose mode.
         try:
             self._proc = await asyncio.create_subprocess_exec(
                 *argv,
@@ -155,9 +162,8 @@ class PaddleOCRVLProvider(OCRProvider):
             )
         except FileNotFoundError as exc:
             raise RuntimeError(
-                "Could not launch llama-server. Run "
-                "`python scripts/setup_llama_cpp.py` to install llama-cpp-python "
-                "for this host."
+                "Could not launch llama-server. On macOS run `brew install llama.cpp`. "
+                "For other platforms see `python scripts/setup_llama_cpp.py`."
             ) from exc
         self._port = port
         self._drain_task = asyncio.create_task(
@@ -177,10 +183,10 @@ class PaddleOCRVLProvider(OCRProvider):
                     last_error = f"llama-server exited early (code={self._proc.returncode})"
                     break
                 try:
-                    # llama_cpp.server has no /health endpoint; /v1/models
-                    # responds as soon as FastAPI is up and is the cheapest
-                    # liveness probe.
-                    resp = await health_client.get("/v1/models")
+                    # llama-server returns {"status":"ok"} on /health as soon
+                    # as the model + mmproj are fully loaded — earliest
+                    # reliable liveness signal.
+                    resp = await health_client.get("/health")
                     if resp.status_code == 200:
                         ready = True
                         break
@@ -220,14 +226,6 @@ class PaddleOCRVLProvider(OCRProvider):
             base_url=f"http://{self.SERVER_HOST}:{port}",
             timeout=self.SERVER_REQUEST_TIMEOUT_S,
         )
-
-        try:
-            import llama_cpp
-            if hasattr(llama_cpp, "llama_supports_gpu_offload"):
-                if not llama_cpp.llama_supports_gpu_offload():
-                    log.info("PaddleOCR-VL running on CPU (no GPU backend compiled in)")
-        except Exception:
-            pass
 
         _progress(1.0, "PaddleOCR-VL ready")
 
