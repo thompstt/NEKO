@@ -67,3 +67,126 @@ def test_icon_for_error():
 
 def test_icon_for_unknown_returns_dot():
     assert icon_for("anything-else") == "·"
+
+
+import io
+import logging
+import pytest
+
+from neko.console import install_logging, NekoRichHandler
+
+
+@pytest.fixture(autouse=True)
+def _reset_root_logger():
+    """Save and restore root logger state across tests."""
+    root = logging.getLogger()
+    saved_handlers = list(root.handlers)
+    saved_level = root.level
+    yield
+    root.handlers = saved_handlers
+    root.setLevel(saved_level)
+
+
+def _capture_console_output(verbose: bool) -> io.StringIO:
+    """Install logging with a buffer-backed handler and return the buffer."""
+    buf = io.StringIO()
+    install_logging(verbose=verbose, file=buf, force_terminal=False)
+    return buf
+
+
+def test_install_logging_replaces_root_handlers():
+    buf = _capture_console_output(verbose=False)
+    root = logging.getLogger()
+    assert len(root.handlers) == 1
+    assert isinstance(root.handlers[0], NekoRichHandler)
+
+
+def test_default_mode_hides_debug():
+    buf = _capture_console_output(verbose=False)
+    log = logging.getLogger("neko.test")
+    log.debug("hidden in default mode")
+    output = buf.getvalue()
+    assert "hidden in default mode" not in output
+
+
+def test_verbose_mode_shows_debug():
+    buf = _capture_console_output(verbose=True)
+    log = logging.getLogger("neko.test")
+    log.debug("visible in verbose mode")
+    output = buf.getvalue()
+    assert "visible in verbose mode" in output
+
+
+def test_stage_complete_record_renders_icon_and_columns():
+    buf = _capture_console_output(verbose=False)
+    log = logging.getLogger("neko.pipeline.scheduler")
+    log.info(
+        "stage.complete",
+        extra={
+            "event_type": "stage.complete",
+            "stage": "detect",
+            "page_id": "page_a83fbc12-9999",
+            "duration_ms": 142,
+            "detail": "9 regions",
+        },
+    )
+    output = buf.getvalue()
+    assert "▶" in output
+    assert "DETECT" in output
+    assert "page_a83f" in output
+    assert "142 ms" in output
+    assert "9 regions" in output
+
+
+def test_page_complete_record_renders():
+    buf = _capture_console_output(verbose=False)
+    log = logging.getLogger("neko.pipeline.scheduler")
+    log.info(
+        "page.complete",
+        extra={
+            "event_type": "page.complete",
+            "page_id": "page_a83fbc12",
+            "duration_ms": 6000,
+        },
+    )
+    output = buf.getvalue()
+    assert "✓" in output
+    assert "page_a83f" in output
+    assert "6.0 s" in output
+
+
+def test_uvicorn_access_get_hidden_in_default():
+    buf = _capture_console_output(verbose=False)
+    log = logging.getLogger("uvicorn.access")
+    log.info('127.0.0.1:54321 - "GET /events HTTP/1.1" 200')
+    assert buf.getvalue() == ""
+
+
+def test_uvicorn_access_post_shown_in_default():
+    buf = _capture_console_output(verbose=False)
+    log = logging.getLogger("uvicorn.access")
+    log.info('127.0.0.1:54321 - "POST /pages HTTP/1.1" 201')
+    output = buf.getvalue()
+    assert "POST" in output and "/pages" in output
+
+
+def test_sse_routes_hidden_in_verbose_too():
+    buf = _capture_console_output(verbose=True)
+    log = logging.getLogger("uvicorn.access")
+    log.info('127.0.0.1:54321 - "GET /events HTTP/1.1" 200')
+    assert "/events" not in buf.getvalue()
+
+
+def test_error_record_renders_one_line_default():
+    buf = _capture_console_output(verbose=False)
+    log = logging.getLogger("neko.test")
+    try:
+        raise RuntimeError("boom")
+    except RuntimeError:
+        log.exception("operation failed")
+    output = buf.getvalue()
+    assert "✗" in output
+    assert "RuntimeError" in output
+    assert "boom" in output
+    # Default mode: no full traceback panel
+    assert "Traceback" not in output
