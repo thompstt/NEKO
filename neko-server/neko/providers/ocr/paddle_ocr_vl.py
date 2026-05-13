@@ -71,6 +71,23 @@ def _pick_free_port(host: str) -> int:
         return s.getsockname()[1]
 
 
+async def _drain_subprocess(proc: asyncio.subprocess.Process, *, label: str) -> None:
+    """Continuously read proc.stdout to prevent the OS pipe buffer (~64KB on
+    macOS) from filling and deadlocking the subprocess. Each line is logged
+    at DEBUG to ``neko.subprocess.<label>`` — filtered out in default mode
+    by the Rich handler, surfaced in verbose mode.
+    """
+    sublog = logging.getLogger(f"neko.subprocess.{label}")
+    assert proc.stdout is not None
+    while True:
+        raw = await proc.stdout.readline()
+        if not raw:
+            break
+        line = raw.decode("utf-8", errors="replace").rstrip()
+        if line:
+            sublog.debug("[%s] %s", label, line)
+
+
 class PaddleOCRVLProvider(OCRProvider):
     name = "paddleocr-vl"
     stage = PipelineStage.OCR
@@ -94,6 +111,7 @@ class PaddleOCRVLProvider(OCRProvider):
         self._proc: asyncio.subprocess.Process | None = None
         self._client: httpx.AsyncClient | None = None
         self._port: int | None = None
+        self._drain_task: asyncio.Task | None = None
 
     async def load(self, progress_callback=None) -> None:
         def _progress(frac: float, msg: str) -> None:
@@ -122,15 +140,19 @@ class PaddleOCRVLProvider(OCRProvider):
             "--n_gpu_layers", str(n_gpu_layers),
             "--n_ctx", "4096",
         ]
-        # Inherit parent stdio: llama_cpp.server writes model-load progress
-        # to stderr. With PIPE we'd have to drain it, or the OS pipe buffer
-        # (~64KB on macOS) fills and the subprocess deadlocks before binding
-        # the port — which surfaces as ConnectError during the readiness
-        # poll. Inheriting stdio also lets the user see llama-server output
-        # in the same console as uvicorn, which is invaluable for diagnosing
-        # model-load failures.
+        # Pipe stdout/stderr and continuously drain via _drain_subprocess.
+        # llama_cpp.server writes model-load progress to stderr, and the OS
+        # pipe buffer (~64KB on macOS) fills quickly during model load —
+        # without an active reader the subprocess deadlocks before binding
+        # the port. The drain task forwards each line to a
+        # ``neko.subprocess.<label>`` logger at DEBUG so the Rich handler can
+        # filter it out by default and surface it in verbose mode.
         try:
-            self._proc = await asyncio.create_subprocess_exec(*argv)
+            self._proc = await asyncio.create_subprocess_exec(
+                *argv,
+                stdout=asyncio.subprocess.PIPE,
+                stderr=asyncio.subprocess.STDOUT,
+            )
         except FileNotFoundError as exc:
             raise RuntimeError(
                 "Could not launch llama-server. Run "
@@ -138,6 +160,9 @@ class PaddleOCRVLProvider(OCRProvider):
                 "for this host."
             ) from exc
         self._port = port
+        self._drain_task = asyncio.create_task(
+            _drain_subprocess(self._proc, label="ocr-server")
+        )
 
         health_client = httpx.AsyncClient(
             base_url=f"http://{self.SERVER_HOST}:{port}",
@@ -173,6 +198,16 @@ class PaddleOCRVLProvider(OCRProvider):
                 except asyncio.TimeoutError:
                     self._proc.kill()
                     await self._proc.wait()
+            if self._drain_task is not None:
+                try:
+                    await asyncio.wait_for(self._drain_task, timeout=2.0)
+                except asyncio.TimeoutError:
+                    self._drain_task.cancel()
+                    try:
+                        await self._drain_task
+                    except (asyncio.CancelledError, Exception):
+                        pass
+                self._drain_task = None
             self._proc = None
             self._port = None
             raise RuntimeError(
@@ -180,6 +215,7 @@ class PaddleOCRVLProvider(OCRProvider):
                 + (f": {last_error}" if last_error else "")
             )
 
+        log.info("ocr-server ready (port=%d)", port)
         self._client = httpx.AsyncClient(
             base_url=f"http://{self.SERVER_HOST}:{port}",
             timeout=self.SERVER_REQUEST_TIMEOUT_S,
@@ -206,6 +242,16 @@ class PaddleOCRVLProvider(OCRProvider):
             except asyncio.TimeoutError:
                 self._proc.kill()
                 await self._proc.wait()
+        if self._drain_task is not None:
+            try:
+                await asyncio.wait_for(self._drain_task, timeout=2.0)
+            except asyncio.TimeoutError:
+                self._drain_task.cancel()
+                try:
+                    await self._drain_task
+                except (asyncio.CancelledError, Exception):
+                    pass
+            self._drain_task = None
         self._proc = None
         self._port = None
 

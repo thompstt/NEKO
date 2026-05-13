@@ -193,9 +193,3 @@ def create_app(config_path=None, env_file=None) -> FastAPI:
     app.include_router(events_router)
 
     return app
-
-
-if __name__ == "__main__":
-    import uvicorn
-    app = create_app()
-    uvicorn.run(app, host="0.0.0.0", port=8080)
