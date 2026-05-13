@@ -37,12 +37,15 @@ class ServerConfig(BaseSettings):
     google_vision_api_key: str | None = None
     stability_api_key: str | None = None
     neko_auth_token: str | None = None
+    google_application_credentials: str | None = None
+    google_project_id: str | None = None
 
     # --- Preferences (from TOML) ---
     host: str = "0.0.0.0"
     port: int = 8080
     model_cache_dir: str = "~/.neko/models"
     sessions_dir: str = "~/.neko/sessions"
+    font_path: str | None = None
     active_providers: dict[PipelineStage, str] = {}
     gpu_concurrency: int = 1
     cpu_concurrency: int = 4

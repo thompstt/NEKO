@@ -198,3 +198,20 @@ class TestSessionsDir:
         with open(cfg_path, "rb") as f:
             data = tomli.load(f)
         assert data["sessions_dir"] == "/custom/path"
+
+
+def test_config_has_google_and_font_fields():
+    from neko.runtime.config import ServerConfig
+    cfg = ServerConfig()
+    assert cfg.google_application_credentials is None
+    assert cfg.google_project_id is None
+    assert cfg.font_path is None
+
+
+def test_config_reads_google_creds_from_env(monkeypatch):
+    from neko.runtime.config import ServerConfig
+    monkeypatch.setenv("GOOGLE_APPLICATION_CREDENTIALS", "/tmp/creds.json")
+    monkeypatch.setenv("GOOGLE_PROJECT_ID", "my-project")
+    cfg = ServerConfig()
+    assert cfg.google_application_credentials == "/tmp/creds.json"
+    assert cfg.google_project_id == "my-project"
