@@ -37,10 +37,6 @@ def test_truncate_page_id_no_prefix():
     assert truncate_page_id("abc123def456ghi") == "abc123de"
 
 
-def test_icon_for_request():
-    assert icon_for("request") == "→"
-
-
 def test_icon_for_stage_complete():
     assert icon_for("stage.complete") == "▶"
 
@@ -190,3 +186,71 @@ def test_error_record_renders_one_line_default():
     assert "boom" in output
     # Default mode: no full traceback panel
     assert "Traceback" not in output
+
+
+def test_model_loading_record_renders():
+    buf = _capture_console_output(verbose=False)
+    log = logging.getLogger("neko.runtime.registry")
+    log.info(
+        "model_loading",
+        extra={
+            "event_type": "model_loading",
+            "stage": "ocr",
+            "provider": "paddleocr-vl",
+        },
+    )
+    output = buf.getvalue()
+    assert "○" in output
+    assert "loading" in output
+    assert "paddleocr-vl" in output
+
+
+def test_model_loaded_record_renders_duration():
+    buf = _capture_console_output(verbose=False)
+    log = logging.getLogger("neko.runtime.registry")
+    log.info(
+        "model_loaded",
+        extra={
+            "event_type": "model_loaded",
+            "stage": "ocr",
+            "provider": "paddleocr-vl",
+            "duration_ms": 4200,
+        },
+    )
+    output = buf.getvalue()
+    assert "●" in output
+    assert "loaded" in output
+    assert "paddleocr-vl" in output
+    assert "4.2 s" in output
+
+
+def test_loading_progress_record_renders_bar_and_percent():
+    buf = _capture_console_output(verbose=False)
+    log = logging.getLogger("neko.runtime.registry")
+    log.info(
+        "loading_progress",
+        extra={
+            "event_type": "loading_progress",
+            "stage": "ocr",
+            "provider": "paddleocr-vl",
+            "frac": 0.62,
+        },
+    )
+    output = buf.getvalue()
+    assert "○" in output
+    assert "paddleocr-vl" in output
+    assert "62%" in output
+    # bar uses block characters; at 62% we expect at least 7 full blocks
+    assert "█" in output
+
+
+def test_verbose_mode_renders_full_traceback():
+    buf = _capture_console_output(verbose=True)
+    log = logging.getLogger("neko.test")
+    try:
+        raise RuntimeError("verbose-boom")
+    except RuntimeError:
+        log.exception("op failed")
+    output = buf.getvalue()
+    assert "Traceback" in output
+    assert "verbose-boom" in output

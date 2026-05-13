@@ -15,7 +15,6 @@ from __future__ import annotations
 
 
 _ICONS: dict[str, str] = {
-    "request": "→",
     "stage.complete": "▶",
     "page.complete": "✓",
     "model_loaded": "●",
@@ -84,7 +83,6 @@ _WRITE_METHODS = {"POST", "PUT", "DELETE", "PATCH"}
 
 def _icon_color(event_type: str) -> str:
     return {
-        "request": "cyan",
         "stage.complete": "blue",
         "page.complete": "green",
         "model_loaded": "green",
