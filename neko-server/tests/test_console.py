@@ -69,6 +69,8 @@ import io
 import logging
 import pytest
 
+from rich.console import Console
+
 from neko.console import install_logging, NekoRichHandler
 
 
@@ -254,3 +256,53 @@ def test_verbose_mode_renders_full_traceback():
     output = buf.getvalue()
     assert "Traceback" in output
     assert "verbose-boom" in output
+
+
+from dataclasses import dataclass
+
+
+@dataclass
+class _FakeProvider:
+    name: str
+    is_loaded: bool
+
+
+@dataclass
+class _FakeProviderSnapshot:
+    stage: str
+    provider: _FakeProvider
+
+
+def test_print_banner_includes_url_and_version():
+    from neko.console import print_banner
+    buf = io.StringIO()
+    console = Console(file=buf, force_terminal=False, soft_wrap=True)
+    providers = [
+        _FakeProviderSnapshot("detect", _FakeProvider("rtdetr-comic", True)),
+        _FakeProviderSnapshot("ocr", _FakeProvider("paddleocr-vl", False)),
+    ]
+    print_banner(
+        console,
+        host="0.0.0.0",
+        port=8080,
+        version="0.1.0",
+        providers=providers,
+    )
+    out = buf.getvalue()
+    assert "NEKO Server" in out
+    assert "0.1.0" in out
+    assert "0.0.0.0:8080" in out
+    assert "rtdetr-comic" in out
+    assert "paddleocr-vl" in out
+    assert "ready" in out
+    assert "not loaded" in out
+
+
+def test_print_shutdown_shows_uptime():
+    from neko.console import print_shutdown
+    buf = io.StringIO()
+    console = Console(file=buf, force_terminal=False, soft_wrap=True)
+    print_shutdown(console, uptime_seconds=125)
+    out = buf.getvalue()
+    assert "NEKO Server stopped" in out
+    assert "00:02:05" in out

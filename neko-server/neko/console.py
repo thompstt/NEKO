@@ -314,3 +314,60 @@ def install_logging(
 
     logging.captureWarnings(True)
     return handler
+
+
+from rich.panel import Panel
+from rich.table import Table
+
+
+def print_banner(
+    console: Console,
+    *,
+    host: str,
+    port: int,
+    version: str,
+    providers: list,
+) -> None:
+    """Print the boxed startup panel + provider status table.
+
+    *providers* is an iterable of objects with `.stage` (str) and `.provider`
+    (an object with `.name: str` and `.is_loaded: bool`).
+    """
+    panel = Panel.fit(
+        f"NEKO Server  ·  v{version}\nhttp://{host}:{port}",
+        border_style="cyan",
+        padding=(0, 2),
+    )
+    console.print()
+    console.print(panel)
+    console.print()
+
+    table = Table.grid(padding=(0, 2))
+    table.add_column(width=2)
+    table.add_column(min_width=11)
+    table.add_column(width=2)
+    table.add_column(min_width=20)
+    table.add_column(min_width=10)
+    console.print("  Providers")
+    for entry in providers:
+        loaded = entry.provider.is_loaded
+        icon = "[green]●[/green]" if loaded else "[yellow]○[/yellow]"
+        status = "ready" if loaded else "not loaded"
+        table.add_row("", entry.stage, icon, entry.provider.name, status)
+    console.print(table)
+    console.print()
+    console.print(f"  Listening on http://{host}:{port}")
+    console.print("  Press Ctrl+C to stop.")
+    console.print()
+
+
+def print_shutdown(console: Console, *, uptime_seconds: float) -> None:
+    """Print the shutdown one-liner with HH:MM:SS uptime."""
+    secs = int(uptime_seconds)
+    hours, rem = divmod(secs, 3600)
+    minutes, seconds = divmod(rem, 60)
+    uptime = f"{hours:02d}:{minutes:02d}:{seconds:02d}"
+    console.print()
+    console.print("─" * 41, style="dim")
+    console.print(f"  NEKO Server stopped.   uptime {uptime}")
+    console.print()
