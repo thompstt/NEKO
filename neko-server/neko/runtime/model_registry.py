@@ -19,6 +19,7 @@ if TYPE_CHECKING:
 
 class ModelStatus(str, Enum):
     NOT_DOWNLOADED = "not_downloaded"
+    QUEUED = "queued"
     DOWNLOADING = "downloading"
     READY = "ready"
 
@@ -40,6 +41,7 @@ class ModelEntry:
     builtin: bool = False
     status: ModelStatus = ModelStatus.NOT_DOWNLOADED
     download_progress: float | None = None
+    queue_position: int | None = None
     # Additional files in the same repo that are required for this entry to
     # work — fetched alongside `filename` when the entry is downloaded, and
     # all must be cached for the entry to read as READY. Use for bundles
