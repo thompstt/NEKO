@@ -239,12 +239,14 @@ struct ServerModelInfo: Codable, Identifiable {
     let status: String
     let downloadProgress: Double?
     let extraFiles: [String]
+    let queuePosition: Int?
 
     enum CodingKeys: String, CodingKey {
         case id, filename, stage, builtin, status
         case repoId = "repo_id"
         case downloadProgress = "download_progress"
         case extraFiles = "extra_files"
+        case queuePosition = "queue_position"
     }
 
     init(from decoder: Decoder) throws {
@@ -258,12 +260,13 @@ struct ServerModelInfo: Codable, Identifiable {
         downloadProgress = try c.decodeIfPresent(Double.self, forKey: .downloadProgress)
         // Older servers may omit extra_files entirely — default to empty
         extraFiles = (try? c.decode([String].self, forKey: .extraFiles)) ?? []
+        queuePosition = try? c.decode(Int.self, forKey: .queuePosition)
     }
 
     init(
         id: String, repoId: String, filename: String, stage: String,
         builtin: Bool, status: String, downloadProgress: Double?,
-        extraFiles: [String]
+        extraFiles: [String], queuePosition: Int? = nil
     ) {
         self.id = id
         self.repoId = repoId
@@ -273,13 +276,14 @@ struct ServerModelInfo: Codable, Identifiable {
         self.status = status
         self.downloadProgress = downloadProgress
         self.extraFiles = extraFiles
+        self.queuePosition = queuePosition
     }
 
-    func with(status: String, downloadProgress: Double?) -> ServerModelInfo {
+    func with(status: String, downloadProgress: Double?, queuePosition: Int? = nil) -> ServerModelInfo {
         ServerModelInfo(
             id: id, repoId: repoId, filename: filename, stage: stage,
             builtin: builtin, status: status, downloadProgress: downloadProgress,
-            extraFiles: extraFiles
+            extraFiles: extraFiles, queuePosition: queuePosition
         )
     }
 }

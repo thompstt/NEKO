@@ -6,10 +6,12 @@ enum ServerEvent: Sendable {
     case modelLoadError(stage: String, provider: String, error: String)
     case stageProgress(stage: String, progress: Float, message: String)
     case stageCompleted(pageId: String, stage: String)
-    case modelDownloadProgress(modelId: String, progress: Float)
-    case modelDownloadComplete(modelId: String)
-    case modelDownloadCancelled(modelId: String)
-    case modelDownloadError(modelId: String, error: String)
+    case downloadQueued(modelId: String, position: Int)
+    case downloadStarted(modelId: String)
+    case downloadProgress(modelId: String, progress: Float, downloaded: Int, total: Int, speedBps: Double)
+    case downloadComplete(modelId: String)
+    case downloadCancelled(modelId: String)
+    case downloadError(modelId: String, error: String)
     case keepalive
 }
 
@@ -125,23 +127,36 @@ final class EventStream {
                   let stage = dict["stage"] as? String else { return nil }
             return .stageCompleted(pageId: pageId, stage: stage)
 
-        case "model_download_progress":
+        case "download_queued":
+            guard let modelId = dict["model_id"] as? String,
+                  let position = dict["position"] as? Int else { return nil }
+            return .downloadQueued(modelId: modelId, position: position)
+
+        case "download_started":
+            guard let modelId = dict["model_id"] as? String else { return nil }
+            return .downloadStarted(modelId: modelId)
+
+        case "download_progress":
             guard let modelId = dict["model_id"] as? String,
                   let progress = dict["progress"] as? Double else { return nil }
-            return .modelDownloadProgress(modelId: modelId, progress: Float(progress))
+            let downloaded = dict["downloaded"] as? Int ?? 0
+            let total = dict["total"] as? Int ?? 0
+            let speed = dict["speed_bps"] as? Double ?? 0
+            return .downloadProgress(modelId: modelId, progress: Float(progress),
+                                      downloaded: downloaded, total: total, speedBps: speed)
 
-        case "model_download_complete":
+        case "download_complete":
             guard let modelId = dict["model_id"] as? String else { return nil }
-            return .modelDownloadComplete(modelId: modelId)
+            return .downloadComplete(modelId: modelId)
 
-        case "model_download_cancelled":
+        case "download_cancelled":
             guard let modelId = dict["model_id"] as? String else { return nil }
-            return .modelDownloadCancelled(modelId: modelId)
+            return .downloadCancelled(modelId: modelId)
 
-        case "model_download_error":
+        case "download_error":
             guard let modelId = dict["model_id"] as? String,
                   let error = dict["error"] as? String else { return nil }
-            return .modelDownloadError(modelId: modelId, error: error)
+            return .downloadError(modelId: modelId, error: error)
 
         default:
             return nil
