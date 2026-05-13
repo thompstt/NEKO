@@ -83,7 +83,7 @@ class TestAOTProviderInpaint:
         fake_model = MagicMock(side_effect=fake_forward)
         p._model = fake_model
 
-        img_bytes = _make_image_bytes(64, 64, color=(50, 50, 50))
+        img_bytes = _make_image_bytes(80, 80, color=(50, 50, 50))
         region = _region(20, 20, 40, 40)
         out_bytes = await p.inpaint(img_bytes, regions=[region])
 
@@ -119,3 +119,17 @@ class TestAOTProviderInpaint:
         # Output is back to original 2048x1024
         out = np.array(Image.open(io.BytesIO(out_bytes)))
         assert out.shape[:2] == (1024, 2048)
+
+    @pytest.mark.asyncio
+    async def test_tiny_input_raises_clear_error(self):
+        from neko.providers.inpainting.aot import AOTProvider
+        p = AOTProvider(downloads=None)
+        p._model = MagicMock()  # not used — we should fail before forward
+
+        img_bytes = _make_image_bytes(48, 48, color=(100, 100, 100))
+        region = _region(10, 10, 30, 30)
+
+        with pytest.raises(ValueError, match="min spatial dim"):
+            await p.inpaint(img_bytes, regions=[region])
+
+        p._model.assert_not_called()

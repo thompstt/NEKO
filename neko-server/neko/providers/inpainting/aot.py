@@ -231,6 +231,7 @@ from safetensors.torch import load_file
 from neko.core.enums import PipelineStage, ResourceType
 from neko.core.models import TextRegion
 from neko.providers.base import InpainterProvider
+from neko.runtime.download_manager import DownloadManager
 
 
 class AOTProvider(InpainterProvider):
@@ -243,7 +244,7 @@ class AOTProvider(InpainterProvider):
     MAX_SIDE = 1024
     PAD_MOD = 8
 
-    def __init__(self, downloads, device: torch.device | None = None) -> None:
+    def __init__(self, downloads: DownloadManager | None, device: torch.device | None = None) -> None:
         self._downloads = downloads
         self._device = device or torch.device("cpu")
         self._model: AOTGenerator | None = None
@@ -304,6 +305,16 @@ class AOTProvider(InpainterProvider):
         else:
             img_padded = img_resized
             mask_padded = mask_resized
+
+        # AOTGenerator requires min spatial dim > 64 (head downsamples 4x, AOTBlock uses
+        # ReflectionPad2d(16) at the bottleneck which requires latent_dim > 16). Manga
+        # pages are always larger than this in practice; if we ever see a tiny input,
+        # surface a clear error rather than a cryptic torch padding RuntimeError.
+        if min(img_padded.shape[:2]) <= 64:
+            raise ValueError(
+                f"AOTProvider input too small after downscaling: "
+                f"shape={img_padded.shape[:2]}; need min spatial dim > 64"
+            )
 
         # 3. To tensors. Input image normalized to [-1, 1].
         img_t = torch.from_numpy(img_padded).permute(2, 0, 1).unsqueeze(0).float()
