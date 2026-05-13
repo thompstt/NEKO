@@ -154,6 +154,16 @@ class TestCancelDownload:
         assert resp.status_code == 409
         assert "not currently downloading" in resp.json()["detail"].lower()
 
+    async def test_cancel_queued_returns_200(self, models_client):
+        # Trigger download first
+        await models_client.post(
+            "/config/models/ogkalu-comic-text-and-bubble-detector/download"
+        )
+        resp = await models_client.post(
+            "/config/models/ogkalu-comic-text-and-bubble-detector/download/cancel"
+        )
+        assert resp.status_code == 200
+
 
 class TestDeleteModelCache:
     async def test_delete_cache_unknown_returns_404(self, models_client):

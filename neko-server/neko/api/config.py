@@ -173,19 +173,22 @@ async def delete_model_cache(
 @config_router.post("/config/models/{model_id}/download/cancel")
 async def cancel_model_download(
     model_id: str,
+    request: Request,
     registry: ModelRegistry = Depends(get_model_registry),
 ):
-    """Request cancellation of an in-progress download.
+    """Request cancellation of a queued or in-progress download.
 
-    The cancel takes effect at the next chunk boundary (within a few
-    hundred ms). Partial bytes on disk are preserved so the next
-    download for this model will resume rather than restart.
+    For DOWNLOADING entries: cancel takes effect at the next chunk
+    boundary (within a few seconds). Partial bytes on disk are preserved
+    so the next download resumes rather than restarts.
+    For QUEUED entries: cancellation is immediate.
     """
     try:
-        cancelled = registry.cancel(model_id)
+        registry.get(model_id)
     except KeyError:
         raise HTTPException(status_code=404, detail=f"Model '{model_id}' not found")
-    if not cancelled:
+    mgr = request.app.state.download_manager
+    if not mgr.cancel(model_id):
         raise HTTPException(
             status_code=409,
             detail=f"Model '{model_id}' is not currently downloading",
