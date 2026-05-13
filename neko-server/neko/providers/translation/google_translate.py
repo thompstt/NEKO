@@ -71,6 +71,8 @@ class GoogleTranslator(TranslatorProvider):
         return self._loaded
 
     async def translate(self, texts: list[RecognizedText]) -> list[TranslatedText]:
+        if not self._loaded:
+            raise RuntimeError("GoogleTranslator.translate() called before load()")
         non_empty_indices = [i for i, t in enumerate(texts) if t.text and t.text.strip()]
         results: list[str] = [""] * len(texts)
 

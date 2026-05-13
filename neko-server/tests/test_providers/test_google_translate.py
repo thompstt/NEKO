@@ -127,3 +127,71 @@ class TestGoogleTranslate:
             out = await p.translate(inputs)
 
         assert [t.translated_text for t in out] == ["EN:first", "", "EN:second", "", "EN:third"]
+
+    @pytest.mark.asyncio
+    async def test_propagates_api_error(self, tmp_path):
+        creds = _write_creds(tmp_path, project_id="proj")
+
+        async def fail(*_, **__):
+            raise Exception("quota exceeded")
+
+        with patch(
+            "neko.providers.translation.google_translate.TranslationServiceAsyncClient"
+        ) as MockClient, patch(
+            "neko.providers.translation.google_translate.service_account.Credentials.from_service_account_file"
+        ):
+            instance = MockClient.return_value
+            instance.translate_text = AsyncMock(side_effect=fail)
+
+            p = GoogleTranslator(credentials_path=str(creds), project_id=None)
+            await p.load()
+            with pytest.raises(RuntimeError, match="Google translation request failed"):
+                await p.translate([_make_text("hello")])
+
+    @pytest.mark.asyncio
+    async def test_empty_input_list_returns_empty_without_api_call(self, tmp_path):
+        creds = _write_creds(tmp_path, project_id="proj")
+        called = {"n": 0}
+
+        async def fake_translate(*_, **__):
+            called["n"] += 1
+            return MagicMock(translations=[])
+
+        with patch(
+            "neko.providers.translation.google_translate.TranslationServiceAsyncClient"
+        ) as MockClient, patch(
+            "neko.providers.translation.google_translate.service_account.Credentials.from_service_account_file"
+        ):
+            instance = MockClient.return_value
+            instance.translate_text = AsyncMock(side_effect=fake_translate)
+
+            p = GoogleTranslator(credentials_path=str(creds), project_id=None)
+            await p.load()
+            out = await p.translate([])
+
+        assert out == []
+        assert called["n"] == 0
+
+    @pytest.mark.asyncio
+    async def test_all_whitespace_inputs_skip_api_call(self, tmp_path):
+        creds = _write_creds(tmp_path, project_id="proj")
+        called = {"n": 0}
+
+        async def fake_translate(*_, **__):
+            called["n"] += 1
+            return MagicMock(translations=[])
+
+        with patch(
+            "neko.providers.translation.google_translate.TranslationServiceAsyncClient"
+        ) as MockClient, patch(
+            "neko.providers.translation.google_translate.service_account.Credentials.from_service_account_file"
+        ):
+            instance = MockClient.return_value
+            instance.translate_text = AsyncMock(side_effect=fake_translate)
+
+            p = GoogleTranslator(credentials_path=str(creds), project_id=None)
+            await p.load()
+            out = await p.translate([_make_text(""), _make_text("   ")])
+
+        assert called["n"] == 0
+        assert [t.translated_text for t in out] == ["", ""]
