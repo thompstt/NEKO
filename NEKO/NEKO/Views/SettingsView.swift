@@ -170,6 +170,11 @@ struct SettingsView: View {
                     }
                 }
                 .foregroundStyle(.blue)
+            case "queued":
+                let pos = model.queuePosition.map { " (#\($0))" } ?? ""
+                Text("Queued\(pos)")
+                    .font(.caption2.bold())
+                    .foregroundStyle(.orange)
             default:
                 Text("Not Downloaded")
                     .font(.caption2)
@@ -190,7 +195,7 @@ struct SettingsView: View {
             .buttonStyle(.borderless)
             .controlSize(.small)
             .help("Delete cached files (frees disk space, keeps the entry)")
-        case "downloading":
+        case "downloading", "queued":
             Button(role: .destructive) {
                 triggerCancel(model.id)
             } label: {
@@ -275,9 +280,13 @@ struct SettingsView: View {
             for await event in stream.connect() {
                 if Task.isCancelled { break }
                 switch event {
-                case .modelDownloadProgress(let modelId, let progress):
+                case .downloadQueued(let modelId, let position):
+                    await MainActor.run { applyQueued(modelId: modelId, position: position) }
+                case .downloadStarted(let modelId):
+                    await MainActor.run { applyStarted(modelId: modelId) }
+                case .downloadProgress(let modelId, let progress, _, _, _):
                     await MainActor.run { applyProgress(modelId: modelId, progress: Double(progress)) }
-                case .modelDownloadComplete, .modelDownloadCancelled, .modelDownloadError:
+                case .downloadComplete, .downloadCancelled, .downloadError:
                     fetchModels()
                 default:
                     break
@@ -290,7 +299,19 @@ struct SettingsView: View {
     private func applyProgress(modelId: String, progress: Double) {
         guard let idx = models.firstIndex(where: { $0.id == modelId }) else { return }
         let existing = models[idx]
-        models[idx] = existing.with(status: "downloading", downloadProgress: progress)
+        models[idx] = existing.with(status: "downloading", downloadProgress: progress, queuePosition: nil)
+    }
+
+    private func applyQueued(modelId: String, position: Int) {
+        guard let idx = models.firstIndex(where: { $0.id == modelId }) else { return }
+        let existing = models[idx]
+        models[idx] = existing.with(status: "queued", downloadProgress: nil, queuePosition: position)
+    }
+
+    private func applyStarted(modelId: String) {
+        guard let idx = models.firstIndex(where: { $0.id == modelId }) else { return }
+        let existing = models[idx]
+        models[idx] = existing.with(status: "downloading", downloadProgress: 0, queuePosition: nil)
     }
 
     // MARK: - Settings Persistence
