@@ -37,6 +37,12 @@ dev = [
 [project.scripts]
 neko = "neko.cli:main"
 
+[tool.setuptools.packages.find]
+include = ["neko*"]
+
+[tool.setuptools.package-data]
+neko = ["assets/fonts/*.ttf", "assets/fonts/*.txt"]
+
 [tool.pytest.ini_options]
 asyncio_mode = "auto"
 testpaths = ["tests"]
