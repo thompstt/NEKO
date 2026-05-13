@@ -133,3 +133,27 @@ class TestAOTProviderInpaint:
             await p.inpaint(img_bytes, regions=[region])
 
         p._model.assert_not_called()
+
+
+class TestAOTProviderLoad:
+    @pytest.mark.asyncio
+    async def test_load_downloads_and_initializes_model(self, tmp_path):
+        from safetensors.torch import save_file
+        from neko.providers.inpainting.aot import AOTProvider
+
+        weights_path = tmp_path / "model.safetensors"
+        # Save an empty weights dict — load_state_dict uses strict=False so this is fine
+        save_file({}, str(weights_path))
+
+        fake_downloads = MagicMock()
+
+        async def fake_ensure(repo, filename):
+            return weights_path
+
+        fake_downloads.ensure = fake_ensure
+
+        p = AOTProvider(downloads=fake_downloads)
+        assert not p.is_loaded
+        await p.load()
+        assert p.is_loaded
+        assert p._model is not None

@@ -45,6 +45,8 @@ class DeepLTranslator(TranslatorProvider):
         return self.FREE_URL if self._api_key.endswith(":fx") else self.PRO_URL
 
     async def translate(self, texts: list[RecognizedText]) -> list[TranslatedText]:
+        if not self._loaded:
+            raise RuntimeError("DeepLTranslator.translate() called before load()")
         non_empty_indices = [i for i, t in enumerate(texts) if t.text and t.text.strip()]
         if not non_empty_indices:
             return [

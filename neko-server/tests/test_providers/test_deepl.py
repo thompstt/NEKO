@@ -81,6 +81,12 @@ class TestDeepLEndpointRouting:
 
 class TestDeepLTranslate:
     @pytest.mark.asyncio
+    async def test_translate_without_load_raises(self):
+        p = DeepLTranslator(api_key="abc:fx")
+        with pytest.raises(RuntimeError, match="called before load"):
+            await p.translate([_make_text("hello")])
+
+    @pytest.mark.asyncio
     async def test_batches_at_50(self):
         calls: list[int] = []
 
