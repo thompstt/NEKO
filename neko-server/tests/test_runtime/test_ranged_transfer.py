@@ -117,3 +117,38 @@ async def test_fetch_no_retry_on_403(tmp_path: Path) -> None:
             max_in_flight=1,
             _retry_sleep=lambda _s: None,
         )
+
+
+async def test_fetch_cancel_between_chunks(tmp_path: Path, payload: bytes) -> None:
+    seen: list[int] = []
+
+    async def handler(request: httpx.Request) -> httpx.Response:
+        rng = request.headers["Range"]
+        start = int(rng.removeprefix("bytes=").split("-")[0])
+        end = int(rng.removeprefix("bytes=").split("-")[1])
+        seen.append(start)
+        if start == 0:
+            cancel.set()  # set after first chunk is requested
+        return httpx.Response(206, content=payload[start : end + 1])
+
+    transport = httpx.MockTransport(handler)
+    cancel = threading.Event()
+    dest = tmp_path / "f.part"
+
+    from neko.runtime.ranged_transfer import DownloadCancelled
+
+    with pytest.raises(DownloadCancelled):
+        await fetch(
+            client=httpx.AsyncClient(transport=transport),
+            url="https://example/file",
+            dest_part=dest,
+            total=len(payload),
+            progress=lambda _: None,
+            cancel_event=cancel,
+            chunk_size=1024,
+            max_in_flight=1,  # forces sequential so cancel takes effect
+        )
+    # First chunk completed; second never started.
+    assert seen == [0]
+    # First 1024 bytes are real, rest are preallocated zeros.
+    assert dest.read_bytes()[:1024] == payload[:1024]
