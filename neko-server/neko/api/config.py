@@ -1,8 +1,6 @@
 """Config and health API router."""
 from __future__ import annotations
 
-import asyncio
-
 from fastapi import APIRouter, Depends, HTTPException, Request, status
 from fastapi.responses import JSONResponse
 
@@ -134,23 +132,20 @@ async def delete_model(model_id: str, registry: ModelRegistry = Depends(get_mode
 
 @config_router.post("/config/models/{model_id}/download")
 async def download_model(model_id: str, request: Request, registry: ModelRegistry = Depends(get_model_registry)):
-    """Trigger download of a model from HuggingFace."""
+    """Enqueue a HuggingFace download via the DownloadManager."""
     try:
         entry = registry.get(model_id)
     except KeyError:
         raise HTTPException(status_code=404, detail=f"Model '{model_id}' not found")
 
-    if entry.status in (ModelStatus.READY, ModelStatus.DOWNLOADING):
+    if entry.status in (ModelStatus.READY, ModelStatus.DOWNLOADING, ModelStatus.QUEUED):
         raise HTTPException(status_code=409, detail=f"Model is already {entry.status.value}")
 
-    event_bus = request.app.state.event_bus
-    model_manager = request.app.state.model_manager
-
-    asyncio.create_task(registry.download(model_id, model_manager, event_bus))
-
+    mgr = request.app.state.download_manager
+    position = await mgr.enqueue(entry)
     return JSONResponse(
         status_code=status.HTTP_202_ACCEPTED,
-        content={"status": "downloading", "model_id": model_id},
+        content={"status": "queued", "position": position, "model_id": model_id},
     )
 
 

@@ -8,47 +8,7 @@ from neko.runtime.event_bus import EventBus
 from neko.runtime.model_registry import ModelEntry, ModelRegistry, ModelStatus
 from neko.runtime.download_manager import DownloadManager
 
-
-class FakeResolver:
-    """Treat every (repo, file) as missing, then mark cached after transfer."""
-
-    def __init__(self, tmp_path: Path) -> None:
-        self.cache_dir = tmp_path
-        self._cached: set[tuple[str, str]] = set()
-
-    async def resolve(self, repo_id: str, filename: str, cache_dir: Path):
-        from neko.runtime.hf_resolver import ResolvedFile
-        return ResolvedFile(
-            url=f"https://e/{repo_id}/{filename}",
-            etag=f"etag-{filename}", sha256=None, size=100,
-            blob_path=cache_dir / repo_id.replace("/", "_") / filename,
-            snapshot_path=cache_dir / "snap" / filename,
-            commit_hash="c",
-        )
-
-    async def commit(self, resolved, part_path) -> None:
-        resolved.blob_path.parent.mkdir(parents=True, exist_ok=True)
-        if part_path.exists():
-            part_path.rename(resolved.blob_path)
-
-    def is_cached(self, resolved) -> bool:
-        return resolved.blob_path.exists()
-
-
-class FakeTransfer:
-    """Records calls; writes a sentinel byte string to dest_part."""
-
-    def __init__(self) -> None:
-        self.calls: list[tuple[str, Path]] = []
-        self.released = asyncio.Event()
-
-    async def fetch(self, *, client, url, dest_part, total, progress, cancel_event, **_):
-        self.calls.append((url, dest_part))
-        # Simulate a slow download so we can observe queue serialization.
-        await self.released.wait()
-        dest_part.parent.mkdir(parents=True, exist_ok=True)
-        dest_part.write_bytes(b"x" * total)
-        progress(total)
+from tests.conftest import FakeResolver, FakeTransfer
 
 
 async def test_queue_runs_serially(tmp_path: Path) -> None:

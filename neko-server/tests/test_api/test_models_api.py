@@ -8,7 +8,9 @@ from fastapi import FastAPI
 from neko.api.config import config_router
 from neko.runtime.event_bus import EventBus
 from neko.runtime.model_registry import ModelRegistry
-from neko.runtime.model_manager import ModelManager
+from neko.runtime.download_manager import DownloadManager
+
+from tests.conftest import FakeResolver, FakeTransfer
 
 
 @pytest.fixture
@@ -17,7 +19,6 @@ async def models_client(tmp_path):
     app.include_router(config_router)
 
     event_bus = EventBus()
-    model_manager = ModelManager(cache_dir=tmp_path)
     registry = ModelRegistry(cache_dir=tmp_path)
     registry.add(
         repo_id="ogkalu/comic-text-and-bubble-detector",
@@ -26,9 +27,16 @@ async def models_client(tmp_path):
         builtin=True,
     )
 
+    mgr = DownloadManager(
+        cache_dir=tmp_path, event_bus=event_bus, registry=registry,
+        resolver=FakeResolver(tmp_path),
+        transfer=FakeTransfer().fetch,
+    )
+    await mgr.start()
+
     app.state.event_bus = event_bus
-    app.state.model_manager = model_manager
     app.state.model_registry = registry
+    app.state.download_manager = mgr
     app.state.config = type("C", (), {
         "host": "0.0.0.0", "port": 8080, "active_providers": {},
     })()
@@ -36,6 +44,7 @@ async def models_client(tmp_path):
     transport = ASGITransport(app=app)
     async with AsyncClient(transport=transport, base_url="http://test") as c:
         yield c
+    await mgr.shutdown()
 
 
 class TestListModels:
@@ -119,6 +128,15 @@ class TestDownloadModel:
     async def test_download_unknown_returns_404(self, models_client):
         resp = await models_client.post("/config/models/nonexistent/download")
         assert resp.status_code == 404
+
+    async def test_download_returns_queue_position(self, models_client):
+        resp = await models_client.post(
+            "/config/models/ogkalu-comic-text-and-bubble-detector/download"
+        )
+        assert resp.status_code == 202
+        body = resp.json()
+        assert body["status"] == "queued"
+        assert body["position"] == 0
 
 
 class TestCancelDownload:
