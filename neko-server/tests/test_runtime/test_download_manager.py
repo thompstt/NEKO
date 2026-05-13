@@ -83,3 +83,64 @@ async def test_queue_runs_serially(tmp_path: Path) -> None:
     assert registry.get(a.id).status == ModelStatus.READY
     assert registry.get(b.id).status == ModelStatus.READY
     await mgr.shutdown()
+
+
+async def test_cancel_queued(tmp_path: Path) -> None:
+    bus = EventBus()
+    registry = ModelRegistry(cache_dir=tmp_path)
+    a = registry.add(repo_id="org/a", filename="m.bin", stage="ocr")
+    b = registry.add(repo_id="org/b", filename="m.bin", stage="ocr")
+
+    transfer = FakeTransfer()
+    mgr = DownloadManager(
+        cache_dir=tmp_path, event_bus=bus, registry=registry,
+        resolver=FakeResolver(tmp_path), transfer=transfer.fetch,
+    )
+    await mgr.start()
+    await mgr.enqueue(a)
+    await mgr.enqueue(b)
+    await asyncio.sleep(0.05)
+
+    assert mgr.cancel(b.id) is True
+    transfer.released.set()
+    for _ in range(50):
+        if registry.get(a.id).status == ModelStatus.READY:
+            break
+        await asyncio.sleep(0.05)
+
+    assert registry.get(b.id).status == ModelStatus.NOT_DOWNLOADED
+    assert registry.get(a.id).status == ModelStatus.READY
+    await mgr.shutdown()
+
+
+async def test_cancel_in_flight(tmp_path: Path) -> None:
+    from neko.runtime.ranged_transfer import DownloadCancelled
+
+    bus = EventBus()
+    registry = ModelRegistry(cache_dir=tmp_path)
+    a = registry.add(repo_id="org/a", filename="m.bin", stage="ocr")
+
+    class CancellingTransfer:
+        async def fetch(self, *, cancel_event, **kw):
+            # wait until the event is set, then raise
+            while not cancel_event.is_set():
+                await asyncio.sleep(0.01)
+            raise DownloadCancelled()
+
+    transfer = CancellingTransfer()
+    mgr = DownloadManager(
+        cache_dir=tmp_path, event_bus=bus, registry=registry,
+        resolver=FakeResolver(tmp_path), transfer=transfer.fetch,
+    )
+    await mgr.start()
+    await mgr.enqueue(a)
+    await asyncio.sleep(0.05)
+
+    assert mgr.cancel(a.id) is True
+    for _ in range(50):
+        if registry.get(a.id).status == ModelStatus.NOT_DOWNLOADED:
+            break
+        await asyncio.sleep(0.05)
+
+    assert registry.get(a.id).status == ModelStatus.NOT_DOWNLOADED
+    await mgr.shutdown()
