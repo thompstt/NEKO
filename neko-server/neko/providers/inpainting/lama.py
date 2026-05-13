@@ -14,7 +14,7 @@ from safetensors.torch import load_file
 from neko.core.enums import PipelineStage, ResourceType
 from neko.core.models import TextRegion
 from neko.providers.base import InpainterProvider
-from neko.runtime.model_manager import ModelManager
+from neko.runtime.download_manager import DownloadManager
 
 
 # ---------------------------------------------------------------------------
@@ -195,15 +195,13 @@ class LaMaProvider(InpainterProvider):
     CROP_TRIGGER = 4096
     PAD_MOD = 8
 
-    def __init__(self, model_manager: ModelManager, device=None):
-        self._model_manager = model_manager
+    def __init__(self, downloads: DownloadManager | None, device=None):
+        self._downloads = downloads
         self._device = device or torch.device("cpu")
         self._model = None
 
     async def load(self, progress_callback=None) -> None:
-        path = await self._model_manager.ensure_model(
-            self.HF_REPO, self.HF_FILE, progress=progress_callback
-        )
+        path = await self._downloads.ensure(self.HF_REPO, self.HF_FILE)
         self._model = LaMaMangaGenerator()
         weights = load_file(str(path))
         self._model.load_state_dict(weights, strict=False)

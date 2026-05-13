@@ -30,7 +30,7 @@ class TestFontDetectorMetadata:
         assert FontDetector.role == "font_detector"
 
     def test_not_loaded_initially(self):
-        fd = FontDetector(model_manager=None)
+        fd = FontDetector(downloads=None)
         assert not fd.is_loaded
 
 
@@ -102,7 +102,7 @@ class TestDecodeRegression:
 class TestFontDetectorPreprocess:
     def test_output_shape_single_region(self):
         from PIL import Image
-        fd = FontDetector(model_manager=None)
+        fd = FontDetector(downloads=None)
         img = Image.new("RGB", (200, 100), color=(128, 128, 128))
         region = TextRegion(
             bounding_box=(10.0, 10.0, 100.0, 80.0),
@@ -117,7 +117,7 @@ class TestFontDetectorPreprocess:
 
     def test_output_shape_multiple_regions(self):
         from PIL import Image
-        fd = FontDetector(model_manager=None)
+        fd = FontDetector(downloads=None)
         img = Image.new("RGB", (200, 100), color=(128, 128, 128))
         regions = [
             TextRegion(
@@ -139,7 +139,7 @@ class TestFontDetectorPreprocess:
 
     def test_value_range(self):
         from PIL import Image
-        fd = FontDetector(model_manager=None)
+        fd = FontDetector(downloads=None)
         img = Image.new("RGB", (200, 100), color=(255, 255, 255))
         region = TextRegion(
             bounding_box=(0.0, 0.0, 200.0, 100.0),

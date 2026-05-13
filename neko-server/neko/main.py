@@ -20,7 +20,6 @@ from neko.api.config import config_router
 from neko.api.events import events_router
 from neko.runtime.config import ServerConfig
 from neko.runtime.event_bus import EventBus
-from neko.runtime.model_manager import ModelManager
 from neko.runtime.model_registry import ModelRegistry
 from neko.runtime.download_manager import DownloadManager
 from neko.runtime import hf_resolver, ranged_transfer
@@ -69,7 +68,6 @@ def create_app(config_path=None, env_file=None) -> FastAPI:
 
         # Create runtime components
         event_bus = EventBus()
-        model_manager = ModelManager(Path(config.model_cache_dir).expanduser())
         registry = ProviderRegistry(event_bus)
         sessions = SessionManager(Path(config.sessions_dir).expanduser())
         sessions.hydrate()
@@ -112,6 +110,12 @@ def create_app(config_path=None, env_file=None) -> FastAPI:
             stage="detect",
             builtin=True,
         )
+        model_registry.add(
+            repo_id=LaMaProvider.HF_REPO,
+            filename=LaMaProvider.HF_FILE,
+            stage="inpaint",
+            builtin=True,
+        )
         # PaddleOCR-VL is a bundle: main LM GGUF + mmproj sidecar (vision
         # encoder + projector). Neither file is usable alone, so register
         # them as a single entry — clicking Download in Settings fetches
@@ -136,12 +140,12 @@ def create_app(config_path=None, env_file=None) -> FastAPI:
         await download_manager.start()
 
         # Register all providers (not loaded, just registered)
-        registry.register(RTDETRDetector(model_manager))
-        registry.register(CTDSegmenter(model_manager))
-        registry.register(FontDetector(model_manager))
+        registry.register(RTDETRDetector(downloads=download_manager))
+        registry.register(CTDSegmenter(downloads=download_manager))
+        registry.register(FontDetector(downloads=download_manager))
         registry.register(GoogleVisionDetector())
         registry.register(PaddleOCRVLProvider(downloads=download_manager))
-        registry.register(LaMaProvider(model_manager))
+        registry.register(LaMaProvider(downloads=download_manager))
         registry.register(StabilityInpainter())
         registry.register(DeepLTranslator())
         registry.register(NekoRenderer())
@@ -159,7 +163,6 @@ def create_app(config_path=None, env_file=None) -> FastAPI:
         # Attach to app.state
         app.state.config = config
         app.state.event_bus = event_bus
-        app.state.model_manager = model_manager
         app.state.registry = registry
         app.state.sessions = sessions
         app.state.scheduler = scheduler

@@ -18,7 +18,10 @@ from PIL import Image, ImageDraw, ImageFont
 from neko.providers.ocr.paddle_ocr_vl import PaddleOCRVLProvider
 from neko.core.enums import BlockType, RegionType
 from neko.core.models import TextRegion
-from neko.runtime.model_manager import ModelManager
+from neko.runtime.download_manager import DownloadManager
+from neko.runtime.event_bus import EventBus
+from neko.runtime.model_registry import ModelRegistry
+from neko.runtime import hf_resolver, ranged_transfer
 
 
 pytestmark = pytest.mark.slow
@@ -61,9 +64,27 @@ def loaded_provider() -> PaddleOCRVLProvider:
         import llama_cpp  # noqa: F401
     except ImportError:
         pytest.skip("llama-cpp-python not installed.")
-    mm = ModelManager(Path.home() / ".neko" / "models")
-    p = PaddleOCRVLProvider(model_manager=mm)
+    cache_dir = Path.home() / ".neko" / "models"
+    cache_dir.mkdir(parents=True, exist_ok=True)
+    event_bus = EventBus()
+    model_registry = ModelRegistry(cache_dir=cache_dir)
+    model_registry.add(
+        repo_id=PaddleOCRVLProvider.HF_REPO_MODEL,
+        filename=PaddleOCRVLProvider.HF_FILE_MODEL,
+        stage="ocr",
+        builtin=True,
+        extra_files=[PaddleOCRVLProvider.HF_FILE_MMPROJ],
+    )
+    download_manager = DownloadManager(
+        cache_dir=cache_dir,
+        event_bus=event_bus,
+        registry=model_registry,
+        resolver=hf_resolver,
+        transfer=ranged_transfer.fetch,
+    )
     import asyncio
+    asyncio.run(download_manager.start())
+    p = PaddleOCRVLProvider(downloads=download_manager)
     asyncio.run(p.load())
     return p
 

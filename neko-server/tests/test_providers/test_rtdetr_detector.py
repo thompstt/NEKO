@@ -19,7 +19,7 @@ class TestRTDETRMetadata:
         assert RTDETRDetector.resource_type == ResourceType.GPU
 
     def test_not_loaded_initially(self):
-        detector = RTDETRDetector(model_manager=None)
+        detector = RTDETRDetector(downloads=None)
         assert not detector.is_loaded
 
 
@@ -36,7 +36,7 @@ class TestClassMap:
 
 class TestRTDETRPostProcess:
     def test_postprocess_filters_by_confidence(self):
-        detector = RTDETRDetector(model_manager=None, confidence=0.5)
+        detector = RTDETRDetector(downloads=None, confidence=0.5)
 
         boxes = np.array([[10, 20, 100, 200], [50, 60, 150, 250]], dtype=np.float32)
         scores = np.array([0.9, 0.3], dtype=np.float32)
@@ -47,7 +47,7 @@ class TestRTDETRPostProcess:
         assert regions[0].confidence == pytest.approx(0.9, abs=0.01)
 
     def test_postprocess_preserves_box_coordinates(self):
-        detector = RTDETRDetector(model_manager=None, confidence=0.1)
+        detector = RTDETRDetector(downloads=None, confidence=0.1)
 
         boxes = np.array([[128, 128, 640, 640]], dtype=np.float32)
         scores = np.array([0.95], dtype=np.float32)
@@ -62,7 +62,7 @@ class TestRTDETRPostProcess:
         assert bb[3] == pytest.approx(640.0, abs=1)
 
     def test_postprocess_maps_classes(self):
-        detector = RTDETRDetector(model_manager=None, confidence=0.1)
+        detector = RTDETRDetector(downloads=None, confidence=0.1)
 
         boxes = np.array([[0, 0, 10, 10], [0, 0, 10, 10], [0, 0, 10, 10]], dtype=np.float32)
         scores = np.array([0.9, 0.9, 0.9], dtype=np.float32)
@@ -74,7 +74,7 @@ class TestRTDETRPostProcess:
         assert regions[2].region_type == RegionType.SFX
 
     def test_postprocess_skips_unknown_classes(self):
-        detector = RTDETRDetector(model_manager=None, confidence=0.1)
+        detector = RTDETRDetector(downloads=None, confidence=0.1)
 
         boxes = np.array([[0, 0, 10, 10]], dtype=np.float32)
         scores = np.array([0.9], dtype=np.float32)
@@ -84,7 +84,7 @@ class TestRTDETRPostProcess:
         assert len(regions) == 0
 
     def test_postprocess_empty_input(self):
-        detector = RTDETRDetector(model_manager=None, confidence=0.5)
+        detector = RTDETRDetector(downloads=None, confidence=0.5)
 
         boxes = np.array([], dtype=np.float32).reshape(0, 4)
         scores = np.array([], dtype=np.float32)

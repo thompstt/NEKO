@@ -27,14 +27,14 @@ class TestCTDSegmenterMetadata:
         assert CTDSegmenter.role == "segmenter"
 
     def test_not_loaded_initially(self):
-        seg = CTDSegmenter(model_manager=None)
+        seg = CTDSegmenter(downloads=None)
         assert not seg.is_loaded
 
 
 class TestCTDSegmenterPreprocess:
     def test_output_shape(self):
         from PIL import Image
-        seg = CTDSegmenter(model_manager=None)
+        seg = CTDSegmenter(downloads=None)
         img = Image.new("RGB", (200, 100), color=(128, 128, 128))
         tensor, resized_h, resized_w = seg._preprocess(img)
         assert tensor.shape == (1, 3, INPUT_SIZE, INPUT_SIZE)
@@ -42,7 +42,7 @@ class TestCTDSegmenterPreprocess:
 
     def test_value_range(self):
         from PIL import Image
-        seg = CTDSegmenter(model_manager=None)
+        seg = CTDSegmenter(downloads=None)
         img = Image.new("RGB", (200, 100), color=(255, 255, 255))
         tensor, _, _ = seg._preprocess(img)
         assert tensor.min() >= 0.0
@@ -50,7 +50,7 @@ class TestCTDSegmenterPreprocess:
 
     def test_aspect_ratio_landscape(self):
         from PIL import Image
-        seg = CTDSegmenter(model_manager=None)
+        seg = CTDSegmenter(downloads=None)
         img = Image.new("RGB", (2 * INPUT_SIZE, INPUT_SIZE), color=(0, 0, 0))
         tensor, resized_h, resized_w = seg._preprocess(img)
         assert resized_w == INPUT_SIZE
@@ -58,7 +58,7 @@ class TestCTDSegmenterPreprocess:
 
     def test_aspect_ratio_portrait(self):
         from PIL import Image
-        seg = CTDSegmenter(model_manager=None)
+        seg = CTDSegmenter(downloads=None)
         img = Image.new("RGB", (INPUT_SIZE, 2 * INPUT_SIZE), color=(0, 0, 0))
         tensor, resized_h, resized_w = seg._preprocess(img)
         assert resized_h == INPUT_SIZE
@@ -67,32 +67,32 @@ class TestCTDSegmenterPreprocess:
 
 class TestCTDSegmenterPostprocess:
     def test_binary_output(self):
-        seg = CTDSegmenter(model_manager=None)
+        seg = CTDSegmenter(downloads=None)
         raw = np.ones((1, 1, INPUT_SIZE, INPUT_SIZE), dtype=np.float32) * 0.5
         mask = seg._postprocess(raw, resized_h=INPUT_SIZE, resized_w=INPUT_SIZE, orig_h=100, orig_w=200)
         assert mask.dtype == np.uint8
         assert set(np.unique(mask)).issubset({0, 255})
 
     def test_output_matches_original_dims(self):
-        seg = CTDSegmenter(model_manager=None)
+        seg = CTDSegmenter(downloads=None)
         raw = np.ones((1, 1, INPUT_SIZE, INPUT_SIZE), dtype=np.float32) * 0.5
         mask = seg._postprocess(raw, resized_h=INPUT_SIZE, resized_w=INPUT_SIZE, orig_h=100, orig_w=200)
         assert mask.shape == (100, 200)
 
     def test_below_threshold_is_zero(self):
-        seg = CTDSegmenter(model_manager=None)
+        seg = CTDSegmenter(downloads=None)
         raw = np.ones((1, 1, INPUT_SIZE, INPUT_SIZE), dtype=np.float32) * 0.1
         mask = seg._postprocess(raw, resized_h=INPUT_SIZE, resized_w=INPUT_SIZE, orig_h=100, orig_w=100)
         assert np.all(mask == 0)
 
     def test_above_threshold_is_255(self):
-        seg = CTDSegmenter(model_manager=None)
+        seg = CTDSegmenter(downloads=None)
         raw = np.ones((1, 1, INPUT_SIZE, INPUT_SIZE), dtype=np.float32) * 0.9
         mask = seg._postprocess(raw, resized_h=INPUT_SIZE, resized_w=INPUT_SIZE, orig_h=100, orig_w=100)
         assert np.all(mask == 255)
 
     def test_crops_padding(self):
-        seg = CTDSegmenter(model_manager=None)
+        seg = CTDSegmenter(downloads=None)
         raw = np.zeros((1, 1, INPUT_SIZE, INPUT_SIZE), dtype=np.float32)
         raw[0, 0, :320, :INPUT_SIZE] = 0.9
         mask = seg._postprocess(raw, resized_h=320, resized_w=INPUT_SIZE, orig_h=320, orig_w=640)
@@ -131,7 +131,7 @@ class TestCTDSegmenterSegmentSelectsSegOutput:
     async def test_segment_returns_mask_from_seg_output(self):
         import io
         from PIL import Image as _Image
-        seg = CTDSegmenter(model_manager=None)
+        seg = CTDSegmenter(downloads=None)
         seg._session = _FakeORTSession()
 
         buf = io.BytesIO()
