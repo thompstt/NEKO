@@ -68,13 +68,18 @@ def _wrap_lifespan_with_banner(app, *, console: Console, host: str, port: int) -
                 if provider is None:
                     continue
                 snapshots.append(SimpleNamespace(stage=stage.value, provider=provider))
-            print_banner(
-                console,
-                host=host,
-                port=port,
-                version=version,
-                providers=snapshots,
-            )
+            try:
+                print_banner(
+                    console,
+                    host=host,
+                    port=port,
+                    version=version,
+                    providers=snapshots,
+                )
+            except Exception:
+                # Banner is decorative — never block startup if rendering fails.
+                import logging
+                logging.getLogger(__name__).exception("banner render failed")
             yield
 
     app.router.lifespan_context = wrapped
