@@ -1,15 +1,13 @@
 """Tests that scheduler emits stage.complete / page.complete log records."""
 from __future__ import annotations
 
-import asyncio
 import logging
-from pathlib import Path
 from unittest.mock import AsyncMock, MagicMock
 
 import pytest
 
 from neko.core.enums import PipelineStage, ResourceType
-from neko.core.models import DetectionResult, TextRegion
+from neko.core.models import DetectionResult
 from neko.pipeline.scheduler import PipelineScheduler
 
 
@@ -63,5 +61,30 @@ async def test_stage_complete_log_record(caplog):
     assert len(matches) == 1
     rec = matches[0]
     assert rec.stage == "detect"
+    assert rec.page_id == "page_a83fbc12-9999"
+    assert rec.duration_ms >= 0
+
+
+@pytest.mark.asyncio
+async def test_page_complete_log_record(caplog):
+    session = _FakeSession("page_a83fbc12-9999")
+    # Pre-populate artifacts so run_all skips work and emits page.complete fast.
+    session.artifacts = {
+        PipelineStage.DETECT: DetectionResult(regions=[], mask=None, metadata={}),
+        PipelineStage.OCR: [],
+        PipelineStage.TRANSLATE: [],
+        PipelineStage.INPAINT: b"",
+        PipelineStage.RENDER: b"",
+    }
+    sessions = _FakeSessionManager(session)
+    registry = MagicMock()
+    scheduler = PipelineScheduler(registry, sessions)
+
+    with caplog.at_level(logging.INFO, logger="neko.pipeline.scheduler"):
+        await scheduler.run_all("page_a83fbc12-9999")
+
+    matches = [r for r in caplog.records if getattr(r, "event_type", None) == "page.complete"]
+    assert len(matches) == 1
+    rec = matches[0]
     assert rec.page_id == "page_a83fbc12-9999"
     assert rec.duration_ms >= 0
