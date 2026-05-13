@@ -157,6 +157,19 @@ class DownloadManager:
                     progress=on_bytes,
                     cancel_event=cancel_event,
                 )
+                if resolved.sha256:
+                    import hashlib
+                    h = hashlib.sha256()
+                    with open(part, "rb") as f:
+                        for chunk in iter(lambda: f.read(1 << 20), b""):
+                            h.update(chunk)
+                    if h.hexdigest() != resolved.sha256:
+                        part.unlink(missing_ok=True)
+                        _sidecar = part.with_name(part.name + ".progress")
+                        _sidecar.unlink(missing_ok=True)
+                        raise RuntimeError(
+                            f"sha256 mismatch: expected {resolved.sha256}, got {h.hexdigest()}",
+                        )
                 await self._resolver.commit(resolved, part)
 
             entry.status = ModelStatus.READY

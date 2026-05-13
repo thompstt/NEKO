@@ -224,3 +224,45 @@ async def test_progress_throttled_to_integer_percent(tmp_path: Path) -> None:
     pct = [e for e in events if e.get("type") == "download_progress"]
     assert 95 <= len(pct) <= 101  # ~one per integer-percent
     await mgr.shutdown()
+
+
+async def test_sha256_mismatch_fails_download(tmp_path: Path) -> None:
+    bus = EventBus()
+    registry = ModelRegistry(cache_dir=tmp_path)
+    a = registry.add(repo_id="org/a", filename="m.bin", stage="ocr")
+
+    class HashedResolver(FakeResolver):
+        async def resolve(self, repo_id, filename, cache_dir):
+            from neko.runtime.hf_resolver import ResolvedFile
+            return ResolvedFile(
+                url=f"u/{repo_id}/{filename}", etag="e",
+                sha256="0000000000000000000000000000000000000000000000000000000000000000",
+                size=10,
+                blob_path=cache_dir / "blobs" / "e",
+                snapshot_path=cache_dir / "snaps" / filename,
+                commit_hash="c",
+            )
+
+    async def fast_fetch(*, dest_part, total, progress, **_):
+        dest_part.parent.mkdir(parents=True, exist_ok=True)
+        dest_part.write_bytes(b"x" * total)
+        progress(total)
+
+    queue = bus.subscribe()
+    mgr = DownloadManager(
+        cache_dir=tmp_path, event_bus=bus, registry=registry,
+        resolver=HashedResolver(tmp_path), transfer=fast_fetch,
+    )
+    await mgr.start()
+    await mgr.enqueue(a)
+    for _ in range(50):
+        if registry.get(a.id).status == ModelStatus.NOT_DOWNLOADED:
+            break
+        await asyncio.sleep(0.05)
+
+    events = []
+    while not queue.empty():
+        events.append(await queue.get())
+    assert any(e.get("type") == "download_error" and "sha256" in e.get("error", "")
+               for e in events)
+    await mgr.shutdown()
