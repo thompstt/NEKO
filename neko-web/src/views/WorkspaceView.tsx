@@ -4,6 +4,8 @@ import { useQuery } from "@tanstack/react-query";
 import { api } from "../api/client";
 import { usePipelineStore } from "../stores/pipelineStore";
 import { useWorkspaceStore } from "../stores/workspaceStore";
+import { useEditorStore } from "../stores/editorStore";
+import { loadAllFonts } from "../fonts";
 import { EventStream } from "../api/eventStream";
 import type { ServerEvent, PipelineStage, TextRegion } from "../api/types";
 import PipelineToolbar from "../components/workspace/PipelineToolbar";
@@ -11,6 +13,7 @@ import PageListSidebar from "../components/workspace/PageListSidebar";
 import Canvas from "../components/workspace/Canvas";
 import DetectionTuningPanel from "../components/workspace/DetectionTuningPanel";
 import RegionEditor from "../components/workspace/RegionEditor";
+import LayerPanel from "../components/workspace/LayerPanel";
 import { libraryDb } from "../db/libraryDb";
 import { useReconciliation } from "../hooks/useReconciliation";
 
@@ -21,9 +24,14 @@ export default function WorkspaceView() {
   const setCompletedStages = usePipelineStore((s) => s.setCompletedStages);
   const reset = usePipelineStore((s) => s.reset);
   const drawMode = useWorkspaceStore((s) => s.drawMode);
-  const showMask = useWorkspaceStore((s) => s.showMask);
-  const showOriginal = useWorkspaceStore((s) => s.showOriginal);
-  const { toggleDrawMode, toggleMask, toggleOriginal, resetView } = useWorkspaceStore();
+  const { toggleDrawMode, resetView } = useWorkspaceStore();
+
+  const editorDirty = useEditorStore((s) => s.dirty);
+  const editorClearDirty = useEditorStore((s) => s.clearDirty);
+  const editorReset = useEditorStore((s) => s.reset);
+  const editorLoadOverrides = useEditorStore((s) => s.loadOverrides);
+  const undo = useEditorStore((s) => s.undo);
+  const redo = useEditorStore((s) => s.redo);
 
   const selectedIdx = useWorkspaceStore((s) => s.selectedRegionIndex);
   const selectRegion = useWorkspaceStore((s) => s.selectRegion);
@@ -109,6 +117,48 @@ export default function WorkspaceView() {
     return () => es.disconnect();
   }, [pageId, onReconnected]);
 
+  // Load all fonts on mount
+  useEffect(() => { loadAllFonts(); }, []);
+
+  // Load edits from server when page changes
+  useEffect(() => {
+    if (!pageId) return;
+    api.getEdits(pageId).then((edits) => {
+      editorLoadOverrides(edits.textOverrides);
+    }).catch(() => {});
+    return () => { editorReset(); };
+  }, [pageId]);
+
+  // Debounced sync of edits to server
+  useEffect(() => {
+    if (!pageId || !editorDirty) return;
+    const timer = setTimeout(() => {
+      const overrides = Object.values(useEditorStore.getState().overrides);
+      const layers = useEditorStore.getState().layers;
+      api.patchEdits(pageId, {
+        textOverrides: overrides,
+        layerVisibility: layers as Record<string, boolean>,
+      }).then(() => editorClearDirty()).catch(() => {});
+    }, 3000);
+    return () => clearTimeout(timer);
+  }, [pageId, editorDirty]);
+
+  // Keyboard shortcuts for undo/redo
+  useEffect(() => {
+    const handler = (e: KeyboardEvent) => {
+      if ((e.ctrlKey || e.metaKey) && e.key === "z") {
+        e.preventDefault();
+        if (e.shiftKey) {
+          redo();
+        } else {
+          undo();
+        }
+      }
+    };
+    window.addEventListener("keydown", handler);
+    return () => window.removeEventListener("keydown", handler);
+  }, [undo, redo]);
+
   if (!pageId) return <div className="p-6 text-neutral-500">No page selected</div>;
 
   return (
@@ -120,12 +170,12 @@ export default function WorkspaceView() {
           <div className="flex items-center gap-2 border-b border-neutral-800 bg-neutral-900 px-3 py-1">
             <button className={`rounded px-2 py-1 text-xs ${drawMode ? "bg-blue-600" : "bg-neutral-700 hover:bg-neutral-600"}`}
               onClick={toggleDrawMode}>Draw</button>
-            <button className={`rounded px-2 py-1 text-xs ${showMask ? "bg-red-600" : "bg-neutral-700 hover:bg-neutral-600"}`}
-              onClick={toggleMask}>Mask</button>
-            <button className={`rounded px-2 py-1 text-xs ${showOriginal ? "bg-neutral-700" : "bg-green-600"}`}
-              onClick={toggleOriginal}>{showOriginal ? "Original" : "Processed"}</button>
             <button className="rounded bg-neutral-700 px-2 py-1 text-xs hover:bg-neutral-600"
               onClick={resetView}>Reset Zoom</button>
+            <div className="ml-auto flex items-center gap-1 text-xs text-neutral-500">
+              <span>Ctrl+Z</span> Undo
+              <span className="ml-2">Ctrl+Shift+Z</span> Redo
+            </div>
           </div>
           <div className="flex-1 overflow-hidden bg-neutral-950">
             <Canvas
@@ -135,21 +185,24 @@ export default function WorkspaceView() {
             />
           </div>
         </div>
-        <div className="w-64 shrink-0 overflow-y-auto border-l border-neutral-700 p-3">
-          {selectedIdx != null && regions.length > 0 ? (
-            <RegionEditor
-              pageId={pageId}
-              regionIndex={selectedIdx}
-              regions={regions}
-              onRegionsChange={setRegions}
-              onClose={() => selectRegion(null)}
-            />
-          ) : (
-            <DetectionTuningPanel
-              regions={regions}
-              onFilter={() => {}}
-            />
-          )}
+        <div className="w-64 shrink-0 overflow-y-auto border-l border-neutral-700 p-3 space-y-4">
+          <LayerPanel />
+          <div className="border-t border-neutral-700 pt-3">
+            {selectedIdx != null && regions.length > 0 ? (
+              <RegionEditor
+                pageId={pageId}
+                regionIndex={selectedIdx}
+                regions={regions}
+                onRegionsChange={setRegions}
+                onClose={() => selectRegion(null)}
+              />
+            ) : (
+              <DetectionTuningPanel
+                regions={regions}
+                onFilter={() => {}}
+              />
+            )}
+          </div>
         </div>
       </div>
     </div>

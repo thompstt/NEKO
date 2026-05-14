@@ -151,6 +151,25 @@ export default function PipelineToolbar({ pageId, chapterId }: Props) {
         Export PNG
       </button>
 
+      <button
+        disabled={!completed.has("translate")}
+        onClick={async () => {
+          try {
+            const blob = await api.finalize(pageId);
+            const url = URL.createObjectURL(blob);
+            // Trigger render stage completion so canvas picks up the new render
+            usePipelineStore.getState().completeStage("render");
+            toast("Finalized with text overrides", "success");
+            URL.revokeObjectURL(url);
+          } catch (err) {
+            toast((err as Error).message, "error");
+          }
+        }}
+        className="rounded bg-green-700 px-3 py-1.5 text-xs font-medium hover:bg-green-800 disabled:cursor-not-allowed disabled:opacity-40"
+      >
+        Finalize
+      </button>
+
       <button disabled={!chapterId} onClick={() => setShowExportDialog(true)}
         className="rounded bg-neutral-700 px-3 py-1.5 text-xs font-medium hover:bg-neutral-600 disabled:cursor-not-allowed disabled:opacity-40">
         Export Chapter
