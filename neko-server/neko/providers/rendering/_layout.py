@@ -53,6 +53,9 @@ def fit_text_to_box(
     bbox: tuple[float, float, float, float],
     hints: FontHints | None,
     font_path: Path,
+    font_size_override: int | None = None,
+    line_spacing_override: float | None = None,
+    alignment: str = "center",
 ) -> FitResult:
     """Binary-search the largest font size whose wrapped lines fit inside bbox."""
     x0, y0, x1, y1 = bbox
@@ -63,9 +66,17 @@ def fit_text_to_box(
     inner_w = max(1.0, box_w - 2 * pad)
     inner_h = max(1.0, box_h - 2 * pad)
 
-    line_spacing = hints.line_spacing if hints else 1.1
+    line_spacing = line_spacing_override if line_spacing_override is not None else (hints.line_spacing if hints else 1.1)
 
-    start_size = int(hints.font_size) if (hints and hints.font_size > 0) else int(box_h * 0.35)
+    if font_size_override is not None and font_size_override >= MIN_FONT_SIZE:
+        size = font_size_override
+        font = ImageFont.truetype(str(font_path), size)
+        lines = word_wrap(text, font, inner_w)
+        ascent, descent = font.getmetrics()
+        line_h = (ascent + descent) * line_spacing
+        return FitResult(font_size=size, lines=lines, line_height=line_h, ascent=ascent)
+
+    start_size = int(hints.font_size * 0.7) if (hints and hints.font_size > 0) else int(box_h * 0.35)
     start_size = max(MIN_FONT_SIZE, min(start_size, int(inner_h)))
     if start_size < MIN_FONT_SIZE:
         start_size = MIN_FONT_SIZE

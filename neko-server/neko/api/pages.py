@@ -121,10 +121,15 @@ async def get_artifact(
     if hasattr(artifact, "model_dump"):
         return JSONResponse(content=artifact.model_dump())
     if isinstance(artifact, list):
-        return JSONResponse(content=[
+        items = [
             item.model_dump() if hasattr(item, "model_dump") else item
             for item in artifact
-        ])
+        ]
+        if pipeline_stage == PipelineStage.OCR:
+            return JSONResponse(content={"texts": items})
+        if pipeline_stage == PipelineStage.TRANSLATE:
+            return JSONResponse(content={"translations": items})
+        return JSONResponse(content=items)
 
     raise HTTPException(status_code=500, detail="Cannot serialize artifact")
 
@@ -182,3 +187,81 @@ async def update_regions(
 
     await sessions.persist_stage(page_id, PipelineStage.DETECT, merged)
     return {"count": len(regions)}
+
+
+@pages_router.get("/{page_id}/edits")
+async def get_edits(
+    page_id: str,
+    sessions: SessionManager = Depends(get_sessions),
+):
+    """Return current text overrides and layer visibility for a page."""
+    try:
+        sessions.get(page_id)
+    except KeyError:
+        raise HTTPException(status_code=404, detail=f"Page '{page_id}' not found")
+    edits = sessions.load_edits(page_id)
+    if edits is None:
+        return {"text_overrides": [], "layer_visibility": {}}
+    return edits.model_dump()
+
+
+@pages_router.patch("/{page_id}/edits")
+async def patch_edits(
+    page_id: str,
+    request: Request,
+    sessions: SessionManager = Depends(get_sessions),
+):
+    """Merge text overrides. Overwrites by region_index."""
+    from neko.core.models import TextOverride, PageEdits
+    try:
+        sessions.get(page_id)
+    except KeyError:
+        raise HTTPException(status_code=404, detail=f"Page '{page_id}' not found")
+
+    body = await request.json()
+    existing = sessions.load_edits(page_id) or PageEdits()
+
+    if "text_overrides" in body:
+        incoming = [TextOverride(**o) for o in body["text_overrides"]]
+        by_idx = {o.region_index: o for o in existing.text_overrides}
+        for o in incoming:
+            by_idx[o.region_index] = o
+        existing.text_overrides = list(by_idx.values())
+
+    if "layer_visibility" in body:
+        existing.layer_visibility.update(body["layer_visibility"])
+
+    sessions.save_edits(page_id, existing)
+    return existing.model_dump()
+
+
+@pages_router.post("/{page_id}/finalize")
+async def finalize_page(
+    page_id: str,
+    request: Request,
+    sessions: SessionManager = Depends(get_sessions),
+):
+    """Re-render using text overrides and return the composite PNG."""
+    try:
+        session = sessions.get(page_id)
+    except KeyError:
+        raise HTTPException(status_code=404, detail=f"Page '{page_id}' not found")
+
+    if PipelineStage.TRANSLATE not in session.artifacts:
+        raise HTTPException(status_code=409, detail="Translate stage not completed")
+
+    edits = sessions.load_edits(page_id)
+    overrides = edits.text_overrides if edits else []
+
+    registry = request.app.state.registry
+    renderer = registry.get(PipelineStage.RENDER)
+    if renderer is None or not renderer.is_loaded:
+        raise HTTPException(status_code=503, detail="Renderer not loaded")
+
+    image = session.cleaned_image or session.image
+    translations = session.translated_texts or []
+
+    result = await renderer.render(image, translations, overrides=overrides)
+
+    await sessions.persist_stage(page_id, PipelineStage.RENDER, result)
+    return Response(content=result, media_type="image/png")

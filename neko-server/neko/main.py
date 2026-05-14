@@ -20,12 +20,14 @@ from neko.api.pages import pages_router
 from neko.api.pipeline import pipeline_router
 from neko.api.config import config_router
 from neko.api.events import events_router
+from neko.api.fonts import fonts_router
 from neko.runtime.config import ServerConfig
 from neko.runtime.event_bus import EventBus
 from neko.runtime.model_registry import ModelRegistry
 from neko.runtime.download_manager import DownloadManager
 from neko.runtime import hf_resolver, ranged_transfer
 from neko.runtime.registry import ProviderRegistry
+from neko.runtime.device import torch_device, onnx_providers
 from neko.pipeline.session import SessionManager
 from neko.pipeline.scheduler import PipelineScheduler
 
@@ -79,6 +81,8 @@ def create_app(config_path=None, env_file=None) -> FastAPI:
             gpu=config.gpu_concurrency,
             cpu=config.cpu_concurrency,
             network=config.network_concurrency,
+            ocr_region_types=config.ocr_region_types,
+            inpaint_region_types=config.inpaint_region_types,
         )
 
         # Provider imports
@@ -177,15 +181,19 @@ def create_app(config_path=None, env_file=None) -> FastAPI:
         )
         await download_manager.start()
 
+        # Auto-detect hardware
+        device = torch_device()
+        ort_providers = onnx_providers()
+
         # Register all providers (not loaded, just registered)
-        registry.register(RTDETRDetector(downloads=download_manager))
-        registry.register(CTDSegmenter(downloads=download_manager))
-        registry.register(FontDetector(downloads=download_manager))
+        registry.register(RTDETRDetector(downloads=download_manager, onnx_providers=ort_providers))
+        registry.register(CTDSegmenter(downloads=download_manager, onnx_providers=ort_providers))
+        registry.register(FontDetector(downloads=download_manager, onnx_providers=ort_providers))
         registry.register(GoogleVisionDetector())
         registry.register(PaddleOCRVLProvider(downloads=download_manager))
         registry.register(MangaOcrProvider(downloads=download_manager))
-        registry.register(LaMaProvider(downloads=download_manager))
-        registry.register(AOTProvider(downloads=download_manager))
+        registry.register(LaMaProvider(downloads=download_manager, device=device))
+        registry.register(AOTProvider(downloads=download_manager, device=device))
         registry.register(StabilityInpainter())
         registry.register(DeepLTranslator(api_key=config.deepl_api_key))
         registry.register(GoogleTranslator(api_key=config.google_api_key))
@@ -201,13 +209,28 @@ def create_app(config_path=None, env_file=None) -> FastAPI:
                     name, stage.value,
                 )
 
-        # Preload configured stages
+        # Preload configured stages, falling back to alternatives on failure
         for stage in config.preload_stages:
+            active_name = registry.get_active_name(stage)
             try:
                 log.info("Preloading provider for stage '%s'...", stage.value)
                 await registry.get_or_load(stage)
+                continue
             except Exception as exc:
-                log.warning("Failed to preload stage '%s': %s", stage.value, exc)
+                log.warning("Failed to preload '%s' for stage '%s': %s", active_name, stage.value, exc)
+
+            alternatives = [n for n in registry.list_names(stage) if n != active_name]
+            for alt in alternatives:
+                try:
+                    log.info("Trying fallback provider '%s' for stage '%s'...", alt, stage.value)
+                    await registry.set_active(stage, alt)
+                    await registry.get_or_load(stage)
+                    log.info("Fallback provider '%s' loaded for stage '%s'", alt, stage.value)
+                    break
+                except Exception as alt_exc:
+                    log.warning("Fallback '%s' also failed for stage '%s': %s", alt, stage.value, alt_exc)
+            else:
+                log.warning("No provider could be loaded for stage '%s'", stage.value)
 
         # Attach to app.state
         app.state.config = config
@@ -241,6 +264,7 @@ def create_app(config_path=None, env_file=None) -> FastAPI:
     api.include_router(pipeline_router)
     api.include_router(config_router)
     api.include_router(events_router)
+    api.include_router(fonts_router)
     app.include_router(api)
 
     # Legacy routes (backward compat for Swift client)
@@ -248,6 +272,7 @@ def create_app(config_path=None, env_file=None) -> FastAPI:
     app.include_router(pipeline_router)
     app.include_router(config_router)
     app.include_router(events_router)
+    app.include_router(fonts_router)
 
     # Serve web frontend if built (neko-server/neko/main.py -> repo root / neko-web/dist)
     _static = Path(__file__).resolve().parent.parent.parent / "neko-web" / "dist"

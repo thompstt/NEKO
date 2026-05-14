@@ -43,29 +43,78 @@ class NekoRenderer(RendererProvider):
     def is_loaded(self) -> bool:
         return self._loaded
 
-    async def render(self, image: bytes, translations: list[TranslatedText]) -> bytes:
+    async def render(
+        self,
+        image: bytes,
+        translations: list[TranslatedText],
+        overrides: list | None = None,
+    ) -> bytes:
+        from neko.api.fonts import resolve_font_path
+        from neko.core.models import TextOverride
+
+        override_map: dict[int, TextOverride] = {}
+        if overrides:
+            for o in overrides:
+                if isinstance(o, TextOverride):
+                    override_map[o.region_index] = o
+                elif isinstance(o, dict):
+                    override_map[o["region_index"]] = TextOverride(**o)
+
         img = Image.open(io.BytesIO(image)).convert("RGB")
         draw = ImageDraw.Draw(img)
 
-        for t in translations:
-            text = (t.translated_text or "").strip()
+        for i, t in enumerate(translations):
+            override = override_map.get(i)
+            text = (override.text if override and override.text is not None
+                    else (t.translated_text or "")).strip()
             if not text:
                 continue
             region = t.original.region
             hints = region.font_hints
             bbox = region.bounding_box
 
-            fit = fit_text_to_box(text, bbox, hints, self._resolved_font_path)
-            font = ImageFont.truetype(str(self._resolved_font_path), fit.font_size)
+            if override and override.font_family:
+                font_path = resolve_font_path(override.font_family)
+            else:
+                font_path = self._resolved_font_path
 
             x0, y0, x1, y1 = bbox
+            if override and override.offset_x:
+                x0 += override.offset_x
+                x1 += override.offset_x
+            if override and override.offset_y:
+                y0 += override.offset_y
+                y1 += override.offset_y
+
+            alignment = "center"
+            if override and override.alignment:
+                alignment = override.alignment
+
+            line_spacing_val = hints.line_spacing if hints else 1.1
+            if override and override.line_spacing is not None:
+                line_spacing_val = override.line_spacing
+
+            fit = fit_text_to_box(
+                text, (x0, y0, x1, y1), hints, font_path,
+                font_size_override=override.font_size if override else None,
+                line_spacing_override=line_spacing_val,
+                alignment=alignment,
+            )
+            font = ImageFont.truetype(str(font_path), fit.font_size)
+
             cx = (x0 + x1) / 2
             cy = (y0 + y1) / 2
 
             total_h = len(fit.lines) * fit.line_height
             y = cy - total_h / 2
 
-            text_color = tuple(hints.text_color) if hints else (0, 0, 0)
+            if override and override.font_color:
+                text_color = _hex_to_rgb(override.font_color)
+            elif hints:
+                text_color = tuple(hints.text_color)
+            else:
+                text_color = (0, 0, 0)
+
             if hints and hints.stroke_width > 0:
                 stroke_width = int(hints.stroke_width)
             else:
@@ -75,9 +124,16 @@ class NekoRenderer(RendererProvider):
             for line in fit.lines:
                 left, _, right, _ = font.getbbox(line)
                 line_w = right - left
-                x = cx - line_w / 2
+
+                if alignment == "left":
+                    lx = x0 + max(2.0, min(x1 - x0, y1 - y0) * 0.05)
+                elif alignment == "right":
+                    lx = x1 - line_w - max(2.0, min(x1 - x0, y1 - y0) * 0.05)
+                else:
+                    lx = cx - line_w / 2
+
                 draw.text(
-                    (x, y),
+                    (lx, y),
                     line,
                     font=font,
                     fill=text_color,
@@ -89,3 +145,9 @@ class NekoRenderer(RendererProvider):
         buf = io.BytesIO()
         img.save(buf, format="PNG")
         return buf.getvalue()
+
+
+def _hex_to_rgb(hex_color: str) -> tuple[int, int, int]:
+    """Convert '#rrggbb' or 'rrggbb' to (r, g, b) tuple."""
+    h = hex_color.lstrip("#")
+    return (int(h[0:2], 16), int(h[2:4], 16), int(h[4:6], 16))
