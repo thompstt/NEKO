@@ -65,9 +65,18 @@ The bare uvicorn command still works (without the banner / styled logs):
 uvicorn neko.main:create_app --factory --reload --port 8080
 ```
 
-The OCR stage downloads `PaddleOCR-VL-1.5.gguf` and `PaddleOCR-VL-1.5-mmproj.gguf`
-from `PaddlePaddle/PaddleOCR-VL-1.5-GGUF` on first use (~700MB) and spawns a
-local `llama-server` subprocess to serve it.
+## OCR providers
+
+Two providers are registered; the active one is picked in `neko-config.toml`
+under `[active_providers].ocr`.
+
+| Provider | Default | Model | Runtime | CPU speed/region | Strengths |
+|---|---|---|---|---|---|
+| `manga-ocr` | ✅ | `kha-white/manga-ocr-base` (~110M params, via `onnx-community/manga-ocr-base-ONNX`) | In-process ONNX (`optimum.onnxruntime`, beam search) | ~0.3 s | Purpose-built for Japanese manga bubbles; runs anywhere `onnxruntime` does, no GPU required |
+| `paddleocr-vl` | — | `PaddlePaddle/PaddleOCR-VL-1.5-GGUF` (~700 MB, LM + vision mmproj) | Subprocess `llama-server` from `llama.cpp` (mtmd multimodal) | ~50 s | General document VLM; layout, formulas, multi-language, non-manga text |
+
+First use of either downloads its model files on-demand; second-and-later
+loads are cached under `model_cache_dir` (defaults to `~/.neko/models`).
 
 ## Tests
 
