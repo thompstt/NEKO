@@ -19,6 +19,7 @@ dependencies = [
     "opencv-python-headless",
     "torch>=2.0",
     "safetensors",
+    "optimum[onnxruntime]>=1.24,<2",
     "httpx>=0.27",
     "onnxruntime>=1.17",
     "Pillow",

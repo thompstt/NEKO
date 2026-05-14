@@ -5,7 +5,7 @@ sessions_dir = "~/.neko/sessions"
 
 [active_providers]
 detect = "rtdetr-comic"
-ocr = "paddleocr-vl"
+ocr = "manga-ocr"
 inpaint = "lama"
 translate = "deepl"
 render = "neko-renderer"
