@@ -5,8 +5,10 @@ import { useWorkspaceStore } from "../../stores/workspaceStore";
 import { usePipelineStore } from "../../stores/pipelineStore";
 import { api } from "../../api/client";
 import { libraryDb } from "../../db/libraryDb";
-import type { TextRegion, DetectionResponse } from "../../api/types";
+import type { TextRegion, DetectionResponse, TranslatedText, TranslationResponse } from "../../api/types";
 import RegionOverlay from "./RegionOverlay";
+import TextLayer from "./TextLayer";
+import { useEditorStore } from "../../stores/editorStore";
 
 interface Props {
   pageId: string;
@@ -20,8 +22,9 @@ export default function Canvas({ pageId, onRegionSelect, onRegionsChange }: Prop
   const [containerSize, setContainerSize] = useState({ width: 800, height: 600 });
   const [image, setImage] = useState<HTMLImageElement | null>(null);
   const [maskImage, setMaskImage] = useState<HTMLImageElement | null>(null);
-  const [renderImage, setRenderImage] = useState<HTMLImageElement | null>(null);
+  const [inpaintImage, setInpaintImage] = useState<HTMLImageElement | null>(null);
   const [regions, setRegions] = useState<TextRegion[]>([]);
+  const [translations, setTranslations] = useState<TranslatedText[]>([]);
   const [drawStart, setDrawStart] = useState<{ x: number; y: number } | null>(null);
   const [drawRect, setDrawRect] = useState<{ x: number; y: number; w: number; h: number } | null>(null);
 
@@ -29,17 +32,17 @@ export default function Canvas({ pageId, onRegionSelect, onRegionsChange }: Prop
   const position = useWorkspaceStore((s) => s.position);
   const selectedIdx = useWorkspaceStore((s) => s.selectedRegionIndex);
   const drawMode = useWorkspaceStore((s) => s.drawMode);
-  const showMask = useWorkspaceStore((s) => s.showMask);
-  const showOriginal = useWorkspaceStore((s) => s.showOriginal);
   const { setScale, setPosition, selectRegion } = useWorkspaceStore();
   const completed = usePipelineStore((s) => s.completedStages);
+  const layerVisible = useEditorStore((s) => s.layers);
 
   // Reset all artifact state when switching pages
   useEffect(() => {
     setImage(null);
     setMaskImage(null);
-    setRenderImage(null);
+    setInpaintImage(null);
     setRegions([]);
+    setTranslations([]);
     onRegionsChange([]);
     selectRegion(null);
   }, [pageId]);
@@ -86,12 +89,20 @@ export default function Canvas({ pageId, onRegionSelect, onRegionsChange }: Prop
         img.onload = () => setMaskImage(img);
       }).catch(() => {});
     }
-    if (completed.has("render")) {
-      api.getArtifactBlob(pageId, "render").then((blob) => {
-        const img = new window.Image();
-        img.src = URL.createObjectURL(blob);
-        img.onload = () => setRenderImage(img);
+    if (completed.has("translate")) {
+      api.getArtifactJson<TranslationResponse>(pageId, "translate").then((d) => {
+        setTranslations(d.translations);
       }).catch(() => {});
+    }
+    if (completed.has("inpaint")) {
+      api.getArtifactBlob(pageId, "inpaint").then((blob) => {
+        const img = new window.Image();
+        img.onload = () => setInpaintImage(img);
+        img.src = URL.createObjectURL(blob);
+      }).catch(() => {});
+    }
+    if (completed.has("render")) {
+      // render artifact reserved for future render layer
     }
   }, [pageId, completed, onRegionsChange]);
 
@@ -122,8 +133,6 @@ export default function Canvas({ pageId, onRegionSelect, onRegionsChange }: Prop
       y: pointer.y - (pointer.y - position.y) * (clampedScale / oldScale),
     });
   }, [scale, position, setScale, setPosition]);
-
-  const displayImage = showOriginal ? image : (renderImage ?? image);
 
   // Draw mode handlers — coords in absolute image pixels (matching server format)
   const screenToImg = useCallback((pos: { x: number; y: number }) => ({
@@ -196,13 +205,20 @@ export default function Canvas({ pageId, onRegionSelect, onRegionsChange }: Prop
         onMouseUp={handleMouseUp}
       >
         <Layer>
-          {displayImage && <KImage image={displayImage} />}
-          {showMask && maskImage && image && (
+          {/* Original image layer */}
+          {layerVisible.original && image && <KImage image={image} />}
+          {/* Inpaint layer */}
+          {layerVisible.inpaint && inpaintImage && image && (
+            <KImage image={inpaintImage} width={image.width} height={image.height} />
+          )}
+          {/* Mask layer */}
+          {layerVisible.mask && maskImage && image && (
             <KImage image={maskImage} width={image.width} height={image.height} opacity={0.3} />
           )}
         </Layer>
         <Layer>
-          {image && regions.map((r, i) => (
+          {/* Detection layer - bounding boxes */}
+          {layerVisible.detection && image && regions.map((r, i) => (
             <RegionOverlay
               key={i}
               region={r}
@@ -213,9 +229,21 @@ export default function Canvas({ pageId, onRegionSelect, onRegionsChange }: Prop
               imageHeight={image.height}
             />
           ))}
+          {/* Draw mode rect */}
           {drawRect && (
             <Rect x={drawRect.x} y={drawRect.y} width={drawRect.w} height={drawRect.h}
               stroke="#3b82f6" strokeWidth={2} dash={[4, 4]} />
+          )}
+        </Layer>
+        <Layer>
+          {/* Text layer */}
+          {layerVisible.text && image && translations.length > 0 && (
+            <TextLayer
+              translations={translations}
+              imageWidth={image.width}
+              imageHeight={image.height}
+              onSelect={(idx) => { selectRegion(idx); onRegionSelect(idx, regions); }}
+            />
           )}
         </Layer>
       </Stage>
