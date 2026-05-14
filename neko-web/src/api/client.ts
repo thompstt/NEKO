@@ -3,7 +3,7 @@ import type {
   HealthResponse, PageUploadResponse, PageDetailResponse, PageSaveResponse,
   DetectionResponse, OcrResponse, TranslationResponse, ArtifactResponse,
   RunAllResponse, StageResult, ConfigResponse, ProviderInfo, ModelInfo,
-  AddModelRequest,
+  AddModelRequest, SecretsResponse, SecretsUpdate,
 } from "./types";
 
 export class ApiError extends Error {
@@ -124,4 +124,7 @@ export const api = {
   downloadModel: (modelId: string) => apiFetch<{ status: string; modelId: string }>(`/config/models/${modelId}/download`, { method: "POST" }),
   cancelDownload: (modelId: string) => apiFetch<{ status: string; modelId: string }>(`/config/models/${modelId}/download/cancel`, { method: "POST" }),
   deleteModelCache: (modelId: string) => apiFetch<{ status: string; modelId: string }>(`/config/models/${modelId}/cache`, { method: "DELETE" }),
+
+  getSecrets: () => apiFetch<SecretsResponse>("/config/secrets", { method: "GET" }),
+  updateSecrets: (body: SecretsUpdate) => apiJson<SecretsResponse>("/config/secrets", "PUT", body),
 };

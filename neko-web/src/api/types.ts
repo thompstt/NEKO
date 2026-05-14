@@ -129,6 +129,16 @@ export interface AddModelRequest {
   stage: string;
 }
 
+export interface SecretsResponse {
+  deeplApiKey: boolean;
+  googleApiKey: boolean;
+}
+
+export interface SecretsUpdate {
+  deeplApiKey?: string;
+  googleApiKey?: string;
+}
+
 // --- SSE events ---
 export type ServerEvent =
   | { type: "model_loading"; stage: string; provider: string }

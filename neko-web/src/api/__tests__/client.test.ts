@@ -101,3 +101,43 @@ describe("auth header", () => {
     expect(opts.headers.Authorization).toBe("Bearer secret123");
   });
 });
+
+describe("api.getSecrets", () => {
+  it("returns boolean key status", async () => {
+    mockFetch.mockResolvedValueOnce({
+      ok: true,
+      status: 200,
+      json: async () => ({ deepl_api_key: true, google_api_key: false }),
+    });
+    const result = await api.getSecrets();
+    expect(result).toEqual({ deeplApiKey: true, googleApiKey: false });
+  });
+});
+
+describe("api.updateSecrets", () => {
+  it("sends key update and returns new status", async () => {
+    mockFetch.mockResolvedValueOnce({
+      ok: true,
+      status: 200,
+      json: async () => ({ deepl_api_key: true, google_api_key: true }),
+    });
+    const result = await api.updateSecrets({ googleApiKey: "key123" });
+    expect(result).toEqual({ deeplApiKey: true, googleApiKey: true });
+    const [, opts] = mockFetch.mock.calls[0];
+    expect(opts.method).toBe("PUT");
+    const body = JSON.parse(opts.body);
+    expect(body.google_api_key).toBe("key123");
+  });
+
+  it("clears a key by sending empty string", async () => {
+    mockFetch.mockResolvedValueOnce({
+      ok: true,
+      status: 200,
+      json: async () => ({ deepl_api_key: false, google_api_key: true }),
+    });
+    await api.updateSecrets({ deeplApiKey: "" });
+    const [, opts] = mockFetch.mock.calls[0];
+    const body = JSON.parse(opts.body);
+    expect(body.deepl_api_key).toBe("");
+  });
+});
