@@ -279,6 +279,24 @@ class SessionManager:
         # Manifest
         self._write_manifest(session, path)
 
+    def save_edits(self, page_id: str, edits: "PageEdits") -> None:
+        """Persist text overrides and layer visibility for a page."""
+        from neko.core.models import PageEdits
+        self.get(page_id)  # raises KeyError if missing
+        session_dir = self._session_dir(page_id)
+        session_dir.mkdir(parents=True, exist_ok=True)
+        atomic_write_json(session_dir / "edits.json", edits.model_dump())
+
+    def load_edits(self, page_id: str) -> "PageEdits | None":
+        """Load persisted edits, or None if no edits have been saved."""
+        from neko.core.models import PageEdits
+        edits_path = self._session_dir(page_id) / "edits.json"
+        if not edits_path.exists():
+            return None
+        import json
+        data = json.loads(edits_path.read_bytes())
+        return PageEdits(**data)
+
     def load(self, path: Path) -> PageSession:
         """Deserialize a session from disk, assigning a **new** session ID.
 

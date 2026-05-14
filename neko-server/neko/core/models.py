@@ -67,3 +67,21 @@ class ProviderInfo(BaseModel):
     resource_type: ResourceType
     status: ProviderStatus
     load_progress: float | None = None
+
+
+class TextOverride(BaseModel):
+    region_index: int
+    text: str | None = None
+    font_family: str | None = None
+    font_size: int | None = None
+    font_weight: str | None = None
+    font_color: str | None = None
+    alignment: str | None = None
+    line_spacing: float | None = None
+    offset_x: float | None = None
+    offset_y: float | None = None
+
+
+class PageEdits(BaseModel):
+    text_overrides: list[TextOverride] = []
+    layer_visibility: dict[str, bool] = {}
