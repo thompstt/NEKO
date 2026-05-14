@@ -52,8 +52,6 @@ export default function ExportDialog({ open, onClose, pages, seriesName, chapter
   const [exporting, setExporting] = useState(false);
   const [progress, setProgress] = useState<{ current: number; total: number } | null>(null);
 
-  if (!open) return null;
-
   const renderedPages = pages.filter((p) => p.completedStages.includes("render"));
   const allSelected = renderedPages.length > 0 && renderedPages.every((p) => selected.has(p.serverPageId));
 
@@ -135,6 +133,8 @@ export default function ExportDialog({ open, onClose, pages, seriesName, chapter
       setProgress(null);
     }
   }, [pages, selected, format, seriesName, chapterNumber, toast, onClose]);
+
+  if (!open) return null;
 
   return (
     <div
