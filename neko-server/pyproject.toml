@@ -24,6 +24,8 @@ dependencies = [
     "onnxruntime>=1.17",
     "Pillow",
     "tomli-w",
+    "fugashi",
+    "unidic-lite",
 ]
 
 [project.optional-dependencies]
