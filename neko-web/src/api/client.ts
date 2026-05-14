@@ -4,6 +4,7 @@ import type {
   DetectionResponse, OcrResponse, TranslationResponse, ArtifactResponse,
   RunAllResponse, StageResult, ConfigResponse, ProviderInfo, ModelInfo,
   AddModelRequest, SecretsResponse, SecretsUpdate,
+  PageEdits, FontInfo,
 } from "./types";
 
 export class ApiError extends Error {
@@ -127,4 +128,12 @@ export const api = {
 
   getSecrets: () => apiFetch<SecretsResponse>("/config/secrets", { method: "GET" }),
   updateSecrets: (body: SecretsUpdate) => apiJson<SecretsResponse>("/config/secrets", "PUT", body),
+
+  getEdits: (pageId: string) => apiFetch<PageEdits>(`/pages/${pageId}/edits`, { method: "GET" }),
+  patchEdits: (pageId: string, edits: Partial<PageEdits>) => apiJson<PageEdits>(`/pages/${pageId}/edits`, "PATCH", edits),
+  finalize: async (pageId: string): Promise<Blob> => {
+    const res = await apiFetchRaw(`/pages/${pageId}/finalize`, { method: "POST" });
+    return res.blob();
+  },
+  listFonts: () => apiFetch<FontInfo[]>("/fonts", { method: "GET" }),
 };

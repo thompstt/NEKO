@@ -151,3 +151,26 @@ export type ServerEvent =
   | { type: "model_download_complete"; modelId: string }
   | { type: "model_download_cancelled"; modelId: string }
   | { type: "model_download_error"; modelId: string; error: string };
+
+export interface TextOverride {
+  regionIndex: number;
+  text?: string;
+  fontFamily?: string;
+  fontSize?: number;
+  fontWeight?: string;
+  fontColor?: string;
+  alignment?: "left" | "center" | "right";
+  lineSpacing?: number;
+  offsetX?: number;
+  offsetY?: number;
+}
+
+export interface PageEdits {
+  textOverrides: TextOverride[];
+  layerVisibility: Record<string, boolean>;
+}
+
+export interface FontInfo {
+  family: string;
+  filename: string;
+}
