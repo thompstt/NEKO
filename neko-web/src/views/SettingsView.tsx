@@ -2,8 +2,9 @@
 import { useState } from "react";
 import ServerTab from "../components/settings/ServerTab";
 import ModelsTab from "../components/settings/ModelsTab";
+import TranslationTab from "../components/settings/TranslationTab";
 
-const TABS = ["Server", "Models"] as const;
+const TABS = ["Server", "Models", "Translation"] as const;
 
 export default function SettingsView() {
   const [tab, setTab] = useState<(typeof TABS)[number]>("Server");
@@ -27,6 +28,7 @@ export default function SettingsView() {
       </div>
       {tab === "Server" && <ServerTab />}
       {tab === "Models" && <ModelsTab />}
+      {tab === "Translation" && <TranslationTab />}
     </div>
   );
 }
