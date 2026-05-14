@@ -7,22 +7,29 @@ name = "neko-server"
 version = "0.1.0"
 requires-python = ">=3.10"
 dependencies = [
+    # --- Web framework ---
     "fastapi>=0.115",
     "uvicorn[standard]>=0.30",
     "pydantic>=2.0",
     "pydantic-settings>=2.0",
     "python-multipart",
-    "rich>=13",
     "sse-starlette>=2.0",
-    "huggingface-hub>=0.20",
+    "httpx>=0.27",
+    # --- CLI / UI ---
+    "rich>=13",
+    "tomli-w",
+    # --- ML core (CPU-only by default; see [cuda]/[metal] extras) ---
+    "torch>=2.0",
     "numpy<2",
     "opencv-python-headless",
-    "torch>=2.0",
     "safetensors",
-    "optimum[onnxruntime]>=1.24,<2",
-    "httpx>=0.27",
     "Pillow",
-    "tomli-w",
+    "onnxruntime>=1.17",
+    "optimum[onnxruntime]>=1.24",
+    "transformers>=4.37",
+    # --- HuggingFace downloads ---
+    "huggingface-hub>=0.20",
+    # --- Text processing (renderer) ---
     "fugashi",
     "unidic-lite",
 ]
@@ -34,11 +41,22 @@ dev = [
     "httpx>=0.27",
 ]
 cuda = [
-    # Install with: pip install -C cmake.args="-DGGML_CUDA=on" llama-cpp-python[server]
-    # Or in PowerShell: $env:CMAKE_ARGS="-DGGML_CUDA=on"; pip install llama-cpp-python[server]
+    # GPU-accelerated ONNX inference (replaces CPU onnxruntime)
+    "onnxruntime-gpu>=1.17",
+    # llama-cpp-python must be built with CUDA:
+    #   pip install -C cmake.args="-DGGML_CUDA=on" llama-cpp-python[server]
+    #   Or in PowerShell: $env:CMAKE_ARGS="-DGGML_CUDA=on"; pip install llama-cpp-python[server]
     "llama-cpp-python[server]",
+    # NOTE: torch with CUDA must be installed separately:
+    #   pip install torch --index-url https://download.pytorch.org/whl/cu121
 ]
 cpu = [
+    "llama-cpp-python[server]",
+]
+metal = [
+    # macOS Apple Silicon: onnxruntime with CoreML
+    "onnxruntime-silicon>=1.17",
+    # llama-cpp-python builds with Metal by default on macOS
     "llama-cpp-python[server]",
 ]
 

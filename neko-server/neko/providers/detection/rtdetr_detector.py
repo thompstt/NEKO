@@ -15,8 +15,8 @@ from neko.providers.base import DetectorProvider
 from neko.runtime.download_manager import DownloadManager
 
 CLASS_MAP: dict[int, tuple[RegionType, BlockType]] = {
-    0: (RegionType.CAPTION, BlockType.TEXT),
-    1: (RegionType.BUBBLE, BlockType.TEXT),
+    0: (RegionType.BUBBLE, BlockType.TEXT),
+    1: (RegionType.CAPTION, BlockType.TEXT),
     2: (RegionType.SFX, BlockType.TEXT),
 }
 
@@ -38,18 +38,21 @@ class RTDETRDetector(DetectorProvider):
         self,
         downloads: DownloadManager | None,
         confidence: float = 0.5,
+        onnx_providers: list[str] | None = None,
     ):
         self._downloads = downloads
         self._session = None
         self._confidence = confidence
+        self._onnx_providers = onnx_providers
 
     async def load(self, progress_callback=None) -> None:
         import onnxruntime as ort
 
         model_path = await self._downloads.ensure(self.HF_REPO, self.HF_FILE)
+        providers = self._onnx_providers or ["CPUExecutionProvider"]
 
         self._session = ort.InferenceSession(
-            str(model_path), providers=["CPUExecutionProvider"],
+            str(model_path), providers=providers,
         )
         self._output_names = [o.name for o in self._session.get_outputs()]
 

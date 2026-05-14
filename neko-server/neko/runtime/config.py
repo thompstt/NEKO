@@ -61,6 +61,8 @@ class ServerConfig(BaseSettings):
         PipelineStage.OCR,
         PipelineStage.INPAINT,
     ]
+    ocr_region_types: list[str] = ["caption"]
+    inpaint_region_types: list[str] = ["caption"]
 
     # --- Internal ---
     config_path: Path | None = None

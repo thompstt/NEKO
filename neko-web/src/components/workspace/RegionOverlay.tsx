@@ -36,13 +36,14 @@ export default function RegionOverlay({
       <Line
         points={points}
         closed
+        fill={color}
+        fillEnabled
+        opacity={selected ? 0.25 : 0.12}
         stroke={color}
         strokeWidth={selected ? 4 : 2.5}
         dash={region.regionType === "caption" ? [6, 3] : undefined}
-        opacity={0.9}
         onClick={() => onSelect(index)}
         onTap={() => onSelect(index)}
-        hitStrokeWidth={10}
       />
     );
   }
@@ -53,13 +54,13 @@ export default function RegionOverlay({
       y={y0 * sy}
       width={(x1 - x0) * sx}
       height={(y1 - y0) * sy}
+      fill={color}
+      opacity={selected ? 0.25 : 0.12}
       stroke={color}
       strokeWidth={selected ? 4 : 2.5}
       dash={region.regionType === "caption" ? [6, 3] : undefined}
-      opacity={0.9}
       onClick={() => onSelect(index)}
       onTap={() => onSelect(index)}
-      hitStrokeWidth={10}
     />
   );
 }

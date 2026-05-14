@@ -29,6 +29,8 @@ async def get_config(request: Request):
         },
         "host": config.host,
         "port": config.port,
+        "ocr_region_types": config.ocr_region_types,
+        "inpaint_region_types": config.inpaint_region_types,
     }
 
 

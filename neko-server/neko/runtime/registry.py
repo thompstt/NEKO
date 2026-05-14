@@ -211,6 +211,10 @@ class ProviderRegistry:
     # Introspection
     # ------------------------------------------------------------------
 
+    def list_names(self, stage: PipelineStage) -> list[str]:
+        """Return the names of all providers registered for *stage*."""
+        return list(self._providers.get(stage, {}).keys())
+
     def get_registered(self, stage: PipelineStage, name: str) -> BaseProvider | None:
         """Return the provider registered under *stage* with *name*, regardless
         of load state. Returns None if no such provider is registered.

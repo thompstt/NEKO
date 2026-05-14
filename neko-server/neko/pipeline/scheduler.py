@@ -9,7 +9,7 @@ from typing import Any, Callable
 import numpy as np
 
 from neko.core.enums import PipelineStage, ResourceType
-from neko.core.models import DetectionResult, FontHints, TextRegion
+from neko.core.models import DetectionResult, FontHints, RecognizedText, TextRegion
 from neko.pipeline.session import SessionManager
 from neko.providers.base import SegmenterProvider, FontDetectorProvider
 from neko.runtime.registry import ProviderRegistry
@@ -50,6 +50,15 @@ class StageDependencyError(Exception):
 # ---------------------------------------------------------------------------
 
 
+def _filter_regions(
+    regions: list[TextRegion],
+    allowed_types: list[str],
+) -> list[TextRegion]:
+    """Return only regions whose region_type is in allowed_types."""
+    allowed = set(allowed_types)
+    return [r for r in regions if r.region_type.value in allowed]
+
+
 class PipelineScheduler:
     """Executes pipeline stages with dependency enforcement and resource semaphores."""
 
@@ -60,6 +69,8 @@ class PipelineScheduler:
         gpu: int = 1,
         cpu: int = 4,
         network: int = 8,
+        ocr_region_types: list[str] | None = None,
+        inpaint_region_types: list[str] | None = None,
     ) -> None:
         self._registry = registry
         self._sessions = sessions
@@ -68,6 +79,8 @@ class PipelineScheduler:
             ResourceType.CPU: asyncio.Semaphore(cpu),
             ResourceType.NETWORK: asyncio.Semaphore(network),
         }
+        self._ocr_region_types = ocr_region_types or ["caption"]
+        self._inpaint_region_types = inpaint_region_types or ["caption"]
 
     # ------------------------------------------------------------------
     # Internal helpers
@@ -120,15 +133,31 @@ class PipelineScheduler:
 
         if stage == PipelineStage.OCR:
             detection: DetectionResult = session.artifacts[PipelineStage.DETECT]
-            return await provider.recognize(session.image, detection.regions)
+            all_regions = detection.regions
+            allowed = set(self._ocr_region_types)
+            filtered = [r for r in all_regions if r.region_type.value in allowed]
+            log.info("OCR: %d/%d regions (types: %s)", len(filtered), len(all_regions), self._ocr_region_types)
+
+            ocr_results = await provider.recognize(session.image, filtered)
+
+            result_iter = iter(ocr_results)
+            expanded: list[RecognizedText] = []
+            for region in all_regions:
+                if region.region_type.value in allowed:
+                    expanded.append(next(result_iter))
+                else:
+                    expanded.append(RecognizedText(region=region, text="", confidence=0.0))
+            return expanded
 
         if stage == PipelineStage.TRANSLATE:
             return await provider.translate(session.recognized_texts)
 
         if stage == PipelineStage.INPAINT:
             detection = session.artifacts[PipelineStage.DETECT]
+            filtered = _filter_regions(detection.regions, self._inpaint_region_types)
+            log.info("Inpaint: %d/%d regions (types: %s)", len(filtered), len(detection.regions), self._inpaint_region_types)
             return await provider.inpaint(
-                session.image, detection.regions, detection.mask
+                session.image, filtered, detection.mask
             )
 
         if stage == PipelineStage.RENDER:

@@ -24,11 +24,11 @@ class TestRTDETRMetadata:
 
 
 class TestClassMap:
-    def test_caption_class(self):
-        assert CLASS_MAP[0] == (RegionType.CAPTION, BlockType.TEXT)
+    def test_bubble_class(self):
+        assert CLASS_MAP[0] == (RegionType.BUBBLE, BlockType.TEXT)
 
-    def test_text_bubble_class(self):
-        assert CLASS_MAP[1] == (RegionType.BUBBLE, BlockType.TEXT)
+    def test_caption_class(self):
+        assert CLASS_MAP[1] == (RegionType.CAPTION, BlockType.TEXT)
 
     def test_text_free_class(self):
         assert CLASS_MAP[2] == (RegionType.SFX, BlockType.TEXT)
@@ -69,8 +69,8 @@ class TestRTDETRPostProcess:
         labels = np.array([0, 1, 2], dtype=np.int64)
 
         regions = detector._postprocess(boxes, scores, labels)
-        assert regions[0].region_type == RegionType.CAPTION
-        assert regions[1].region_type == RegionType.BUBBLE
+        assert regions[0].region_type == RegionType.BUBBLE
+        assert regions[1].region_type == RegionType.CAPTION
         assert regions[2].region_type == RegionType.SFX
 
     def test_postprocess_skips_unknown_classes(self):

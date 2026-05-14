@@ -27,16 +27,18 @@ class CTDSegmenter(SegmenterProvider):
     HF_REPO = "mayocream/comic-text-detector-onnx"
     HF_FILE = "comic-text-detector.onnx"
 
-    def __init__(self, downloads: DownloadManager | None):
+    def __init__(self, downloads: DownloadManager | None, onnx_providers: list[str] | None = None):
         self._downloads = downloads
         self._session = None
+        self._onnx_providers = onnx_providers
 
     async def load(self, progress_callback=None) -> None:
         import onnxruntime as ort
 
         model_path = await self._downloads.ensure(self.HF_REPO, self.HF_FILE)
+        providers = self._onnx_providers or ["CPUExecutionProvider"]
         self._session = ort.InferenceSession(
-            str(model_path), providers=["CPUExecutionProvider"],
+            str(model_path), providers=providers,
         )
 
     async def unload(self) -> None:

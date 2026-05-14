@@ -56,8 +56,12 @@ async def commit(resolved: ResolvedFile, part_path: Path) -> None:
 
     if resolved.snapshot_path.is_symlink() or resolved.snapshot_path.exists():
         resolved.snapshot_path.unlink()
-    rel = os.path.relpath(resolved.blob_path, resolved.snapshot_path.parent)
-    resolved.snapshot_path.symlink_to(rel)
+    try:
+        rel = os.path.relpath(resolved.blob_path, resolved.snapshot_path.parent)
+        resolved.snapshot_path.symlink_to(rel)
+    except OSError:
+        import shutil
+        shutil.copy2(resolved.blob_path, resolved.snapshot_path)
 
     (refs_dir / "main").write_text(resolved.commit_hash)
 
