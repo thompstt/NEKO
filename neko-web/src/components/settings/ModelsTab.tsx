@@ -1,12 +1,100 @@
 // neko-web/src/components/settings/ModelsTab.tsx
-import { useEffect, useRef } from "react";
+import { useEffect, useRef, useState } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { api } from "../../api/client";
 import { useToastStore } from "../../stores/toastStore";
 import { EventStream } from "../../api/eventStream";
-import type { ModelInfo, ServerEvent } from "../../api/types";
+import type { ModelInfo, PipelineStage, ServerEvent } from "../../api/types";
 
-const STAGE_ORDER = ["detect", "ocr", "translate", "inpaint", "render"];
+const STAGE_OPTIONS: PipelineStage[] = ["detect", "ocr", "translate", "inpaint", "render"];
+
+function AddModelDialog({ onClose }: { onClose: () => void }) {
+  const toast = useToastStore((s) => s.show);
+  const queryClient = useQueryClient();
+  const [repoId, setRepoId] = useState("");
+  const [filename, setFilename] = useState("");
+  const [stage, setStage] = useState<PipelineStage>("translate");
+  const [submitting, setSubmitting] = useState(false);
+
+  const handleSubmit = async () => {
+    setSubmitting(true);
+    try {
+      await api.addModel({ repoId, filename, stage });
+      queryClient.invalidateQueries({ queryKey: ["models"] });
+      toast("Model added successfully", "success");
+      onClose();
+    } catch (err) {
+      toast((err as Error).message, "error");
+    } finally {
+      setSubmitting(false);
+    }
+  };
+
+  return (
+    <div
+      className="fixed inset-0 z-40 flex items-center justify-center bg-black/60"
+      onClick={onClose}
+    >
+      <div
+        className="w-96 rounded-lg bg-neutral-800 p-6 shadow-xl"
+        onClick={(e) => e.stopPropagation()}
+      >
+        <h2 className="mb-4 text-sm font-semibold">Add Custom Model</h2>
+        <div className="space-y-3">
+          <div>
+            <label className="mb-1 block text-xs text-neutral-400">Repo ID</label>
+            <input
+              type="text"
+              value={repoId}
+              onChange={(e) => setRepoId(e.target.value)}
+              placeholder="org/model-name"
+              className="w-full rounded bg-neutral-700 px-3 py-2 text-sm focus:outline-none focus:ring-1 focus:ring-blue-500"
+            />
+          </div>
+          <div>
+            <label className="mb-1 block text-xs text-neutral-400">Filename</label>
+            <input
+              type="text"
+              value={filename}
+              onChange={(e) => setFilename(e.target.value)}
+              placeholder="model.onnx"
+              className="w-full rounded bg-neutral-700 px-3 py-2 text-sm focus:outline-none focus:ring-1 focus:ring-blue-500"
+            />
+          </div>
+          <div>
+            <label className="mb-1 block text-xs text-neutral-400">Stage</label>
+            <select
+              value={stage}
+              onChange={(e) => setStage(e.target.value as PipelineStage)}
+              className="w-full rounded bg-neutral-700 px-3 py-2 text-sm focus:outline-none focus:ring-1 focus:ring-blue-500"
+            >
+              {STAGE_OPTIONS.map((s) => (
+                <option key={s} value={s}>{s}</option>
+              ))}
+            </select>
+          </div>
+        </div>
+        <div className="mt-5 flex justify-end gap-2">
+          <button
+            onClick={onClose}
+            className="rounded bg-neutral-600 px-3 py-1.5 text-xs hover:bg-neutral-700"
+          >
+            Cancel
+          </button>
+          <button
+            onClick={handleSubmit}
+            disabled={!repoId || !filename || submitting}
+            className="rounded bg-blue-600 px-3 py-1.5 text-xs hover:bg-blue-700 disabled:cursor-not-allowed disabled:opacity-40"
+          >
+            Add
+          </button>
+        </div>
+      </div>
+    </div>
+  );
+}
+
+const STAGE_ORDER: string[] = ["detect", "ocr", "translate", "inpaint", "render"];
 
 function ModelRow({ model, onAction }: { model: ModelInfo; onAction: () => void }) {
   const toast = useToastStore((s) => s.show);
@@ -83,6 +171,7 @@ function ModelRow({ model, onAction }: { model: ModelInfo; onAction: () => void 
 }
 
 export default function ModelsTab() {
+  const [showAddDialog, setShowAddDialog] = useState(false);
   const queryClient = useQueryClient();
   const { data: models } = useQuery({
     queryKey: ["models"],
@@ -118,6 +207,16 @@ export default function ModelsTab() {
 
   return (
     <div className="space-y-6">
+      <div className="flex items-center justify-between">
+        <span className="text-sm font-semibold">Registered Models</span>
+        <button
+          onClick={() => setShowAddDialog(true)}
+          className="rounded bg-blue-600 px-3 py-1.5 text-xs hover:bg-blue-700"
+        >
+          Add Model
+        </button>
+      </div>
+      {showAddDialog && <AddModelDialog onClose={() => setShowAddDialog(false)} />}
       {grouped.map(({ stage, models: stageModels }) => (
         <div key={stage}>
           <h3 className="mb-2 text-sm font-semibold uppercase text-neutral-400">{stage}</h3>
