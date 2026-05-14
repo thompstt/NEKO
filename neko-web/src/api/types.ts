@@ -136,6 +136,7 @@ export type ServerEvent =
   | { type: "model_load_error"; stage: string; provider: string; error: string }
   | { type: "stage_progress"; stage: string; progress: number; message: string }
   | { type: "stage_completed"; pageId: string; stage: string }
+  | { type: "stage_error"; pageId: string; stage: string; error: string }
   | { type: "model_download_progress"; modelId: string; progress: number }
   | { type: "model_download_complete"; modelId: string }
   | { type: "model_download_cancelled"; modelId: string }

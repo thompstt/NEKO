@@ -11,7 +11,6 @@ from neko.core.models import ProviderInfo
 from neko.providers.base import BaseProvider
 from neko.runtime.event_bus import EventBus
 
-
 log = logging.getLogger(__name__)
 
 
@@ -86,7 +85,9 @@ class ProviderRegistry:
         if prev_name and prev_name != name:
             prev = self._providers[stage].get(prev_name)
             if prev is not None and prev.is_loaded:
+                log.info("Unloading provider '%s' for stage '%s'", prev_name, stage.value)
                 await prev.unload()
+                log.info("Unloaded provider '%s'", prev_name)
 
     # ------------------------------------------------------------------
     # Retrieval
@@ -130,16 +131,17 @@ class ProviderRegistry:
             )
 
         if provider.is_loaded:
+            log.debug("Provider '%s' for stage '%s' already loaded", name, stage.value)
             return provider
 
         load_key = f"{stage.value}:{name}"
 
         if load_key in self._loading:
-            # Another coroutine is already loading — wait for it.
+            log.info("Provider '%s' already loading, waiting...", name)
             await self._loading[load_key].wait()
             return provider
 
-        # We are the first caller — create the event and do the load.
+        log.info("Loading provider '%s' for stage '%s'...", name, stage.value)
         done_event = asyncio.Event()
         self._loading[load_key] = done_event
 
@@ -195,6 +197,7 @@ class ProviderRegistry:
                 await self.get_or_load(stage)
             except Exception as exc:
                 name = self._active.get(stage) or "unknown"
+                log.error("Failed to load provider '%s' for stage '%s': %s", name, stage.value, exc)
                 await self._event_bus.publish("model_load_error", {
                     "stage": stage.value,
                     "provider": name,

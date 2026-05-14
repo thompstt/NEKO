@@ -22,19 +22,24 @@ export default function RegionOverlay({
   const color = REGION_COLORS[region.regionType] ?? "#888";
   const [x0, y0, x1, y1] = region.boundingBox;
 
+  // Detect whether coords are normalized (0-1) or absolute pixels
+  const isNormalized = x1 <= 1.0 && y1 <= 1.0;
+  const sx = isNormalized ? imageWidth : 1;
+  const sy = isNormalized ? imageHeight : 1;
+
   if (region.contourPoints.length > 2) {
     const points = region.contourPoints.flatMap(([px, py]) => [
-      px * imageWidth,
-      py * imageHeight,
+      px * sx,
+      py * sy,
     ]);
     return (
       <Line
         points={points}
         closed
         stroke={color}
-        strokeWidth={selected ? 3 : 1.5}
+        strokeWidth={selected ? 4 : 2.5}
         dash={region.regionType === "caption" ? [6, 3] : undefined}
-        opacity={0.8}
+        opacity={0.9}
         onClick={() => onSelect(index)}
         onTap={() => onSelect(index)}
         hitStrokeWidth={10}
@@ -44,14 +49,14 @@ export default function RegionOverlay({
 
   return (
     <Rect
-      x={x0 * imageWidth}
-      y={y0 * imageHeight}
-      width={(x1 - x0) * imageWidth}
-      height={(y1 - y0) * imageHeight}
+      x={x0 * sx}
+      y={y0 * sy}
+      width={(x1 - x0) * sx}
+      height={(y1 - y0) * sy}
       stroke={color}
-      strokeWidth={selected ? 3 : 1.5}
+      strokeWidth={selected ? 4 : 2.5}
       dash={region.regionType === "caption" ? [6, 3] : undefined}
-      opacity={0.8}
+      opacity={0.9}
       onClick={() => onSelect(index)}
       onTap={() => onSelect(index)}
       hitStrokeWidth={10}

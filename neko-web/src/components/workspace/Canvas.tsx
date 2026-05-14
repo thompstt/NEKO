@@ -34,6 +34,16 @@ export default function Canvas({ pageId, onRegionSelect, onRegionsChange }: Prop
   const { setScale, setPosition, selectRegion } = useWorkspaceStore();
   const completed = usePipelineStore((s) => s.completedStages);
 
+  // Reset all artifact state when switching pages
+  useEffect(() => {
+    setImage(null);
+    setMaskImage(null);
+    setRenderImage(null);
+    setRegions([]);
+    onRegionsChange([]);
+    selectRegion(null);
+  }, [pageId]);
+
   // Resize observer
   useEffect(() => {
     const el = containerRef.current;
@@ -115,43 +125,42 @@ export default function Canvas({ pageId, onRegionSelect, onRegionsChange }: Prop
 
   const displayImage = showOriginal ? image : (renderImage ?? image);
 
-  // Draw mode handlers
+  // Draw mode handlers — coords in absolute image pixels (matching server format)
+  const screenToImg = useCallback((pos: { x: number; y: number }) => ({
+    x: (pos.x - position.x) / scale,
+    y: (pos.y - position.y) / scale,
+  }), [position, scale]);
+
   const handleMouseDown = useCallback((_e: Konva.KonvaEventObject<MouseEvent>) => {
     if (!drawMode || !image) return;
     const stage = stageRef.current!;
-    const pos = stage.getPointerPosition()!;
-    const imgX = (pos.x - position.x) / scale / image.width;
-    const imgY = (pos.y - position.y) / scale / image.height;
-    setDrawStart({ x: imgX, y: imgY });
-  }, [drawMode, image, position, scale]);
+    const pos = screenToImg(stage.getPointerPosition()!);
+    setDrawStart(pos);
+  }, [drawMode, image, screenToImg]);
 
   const handleMouseMove = useCallback((_e: Konva.KonvaEventObject<MouseEvent>) => {
     if (!drawStart || !image) return;
     const stage = stageRef.current!;
-    const pos = stage.getPointerPosition()!;
-    const imgX = (pos.x - position.x) / scale / image.width;
-    const imgY = (pos.y - position.y) / scale / image.height;
+    const pos = screenToImg(stage.getPointerPosition()!);
     setDrawRect({
-      x: Math.min(drawStart.x, imgX) * image.width,
-      y: Math.min(drawStart.y, imgY) * image.height,
-      w: Math.abs(imgX - drawStart.x) * image.width,
-      h: Math.abs(imgY - drawStart.y) * image.height,
+      x: Math.min(drawStart.x, pos.x),
+      y: Math.min(drawStart.y, pos.y),
+      w: Math.abs(pos.x - drawStart.x),
+      h: Math.abs(pos.y - drawStart.y),
     });
-  }, [drawStart, image, position, scale]);
+  }, [drawStart, image, screenToImg]);
 
   const handleMouseUp = useCallback(() => {
     if (!drawStart || !image) { setDrawStart(null); setDrawRect(null); return; }
     const stage = stageRef.current!;
-    const pos = stage.getPointerPosition()!;
-    const imgX = (pos.x - position.x) / scale / image.width;
-    const imgY = (pos.y - position.y) / scale / image.height;
+    const pos = screenToImg(stage.getPointerPosition()!);
 
-    const x0 = Math.min(drawStart.x, imgX);
-    const y0 = Math.min(drawStart.y, imgY);
-    const x1 = Math.max(drawStart.x, imgX);
-    const y1 = Math.max(drawStart.y, imgY);
+    const x0 = Math.min(drawStart.x, pos.x);
+    const y0 = Math.min(drawStart.y, pos.y);
+    const x1 = Math.max(drawStart.x, pos.x);
+    const y1 = Math.max(drawStart.y, pos.y);
 
-    if (x1 - x0 > 0.01 && y1 - y0 > 0.01) {
+    if (x1 - x0 > 5 && y1 - y0 > 5) {
       const newRegion: TextRegion = {
         boundingBox: [x0, y0, x1, y1],
         contourPoints: [],

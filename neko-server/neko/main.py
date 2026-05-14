@@ -7,6 +7,7 @@ from contextlib import asynccontextmanager
 from pathlib import Path
 from typing import AsyncIterator
 
+logging.basicConfig(level=logging.INFO, format="%(levelname)s:%(name)s: %(message)s")
 log = logging.getLogger(__name__)
 
 from fastapi import APIRouter, FastAPI
@@ -199,6 +200,14 @@ def create_app(config_path=None, env_file=None) -> FastAPI:
                     "stage will have no active provider until reconfigured.",
                     name, stage.value,
                 )
+
+        # Preload configured stages
+        for stage in config.preload_stages:
+            try:
+                log.info("Preloading provider for stage '%s'...", stage.value)
+                await registry.get_or_load(stage)
+            except Exception as exc:
+                log.warning("Failed to preload stage '%s': %s", stage.value, exc)
 
         # Attach to app.state
         app.state.config = config

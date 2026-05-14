@@ -1,14 +1,19 @@
 """Pipeline API router — per-stage and run-all endpoints."""
 from __future__ import annotations
 
+import logging
+
 from fastapi import APIRouter, Depends, HTTPException, status
 from fastapi.responses import JSONResponse
 
-from neko.api.dependencies import get_sessions, get_scheduler, get_registry
+from neko.api.dependencies import get_sessions, get_scheduler, get_registry, get_event_bus
 from neko.core.enums import PipelineStage
 from neko.pipeline.scheduler import PipelineScheduler, StageDependencyError
 from neko.pipeline.session import SessionManager
+from neko.runtime.event_bus import EventBus
 from neko.runtime.registry import ProviderRegistry
+
+log = logging.getLogger(__name__)
 
 pipeline_router = APIRouter(prefix="/pages", tags=["pipeline"])
 
@@ -26,11 +31,11 @@ async def _run_stage(
     sessions: SessionManager,
     scheduler: PipelineScheduler,
     registry: ProviderRegistry,
+    event_bus: EventBus,
 ):
     """Shared logic: run a single stage with provider-loading and error handling."""
     _session_or_404(sessions, page_id)
 
-    # Check if provider is loaded; if not, kick off background load and return 202.
     provider = registry.get(stage)
     if provider is None:
         active_name = registry.get_active_name(stage)
@@ -43,6 +48,10 @@ async def _run_stage(
 
     try:
         result = await scheduler.run_stage(page_id, stage)
+        await event_bus.publish("stage_completed", {
+            "stage": stage.value,
+            "pageId": page_id,
+        })
         return result
     except StageDependencyError as exc:
         raise HTTPException(status_code=409, detail=str(exc))
@@ -50,6 +59,14 @@ async def _run_stage(
         raise HTTPException(status_code=501, detail=str(exc))
     except KeyError:
         raise HTTPException(status_code=404, detail=f"Page '{page_id}' not found")
+    except Exception as exc:
+        log.error("Stage '%s' failed for page '%s': %s", stage.value, page_id, exc)
+        await event_bus.publish("stage_error", {
+            "stage": stage.value,
+            "pageId": page_id,
+            "error": f"{type(exc).__name__}: {exc}",
+        })
+        raise HTTPException(status_code=500, detail=str(exc))
 
 
 @pipeline_router.post("/{page_id}/detect")
@@ -58,11 +75,11 @@ async def detect(
     sessions: SessionManager = Depends(get_sessions),
     scheduler: PipelineScheduler = Depends(get_scheduler),
     registry: ProviderRegistry = Depends(get_registry),
+    event_bus: EventBus = Depends(get_event_bus),
 ):
-    result = await _run_stage(page_id, PipelineStage.DETECT, sessions, scheduler, registry)
+    result = await _run_stage(page_id, PipelineStage.DETECT, sessions, scheduler, registry, event_bus)
     if isinstance(result, JSONResponse):
         return result
-    # DetectionResult — return regions
     return {"regions": [r.model_dump() for r in result.regions]}
 
 
@@ -72,8 +89,9 @@ async def ocr(
     sessions: SessionManager = Depends(get_sessions),
     scheduler: PipelineScheduler = Depends(get_scheduler),
     registry: ProviderRegistry = Depends(get_registry),
+    event_bus: EventBus = Depends(get_event_bus),
 ):
-    result = await _run_stage(page_id, PipelineStage.OCR, sessions, scheduler, registry)
+    result = await _run_stage(page_id, PipelineStage.OCR, sessions, scheduler, registry, event_bus)
     if isinstance(result, JSONResponse):
         return result
     return {"texts": [t.model_dump() for t in result]}
@@ -85,8 +103,9 @@ async def translate(
     sessions: SessionManager = Depends(get_sessions),
     scheduler: PipelineScheduler = Depends(get_scheduler),
     registry: ProviderRegistry = Depends(get_registry),
+    event_bus: EventBus = Depends(get_event_bus),
 ):
-    result = await _run_stage(page_id, PipelineStage.TRANSLATE, sessions, scheduler, registry)
+    result = await _run_stage(page_id, PipelineStage.TRANSLATE, sessions, scheduler, registry, event_bus)
     if isinstance(result, JSONResponse):
         return result
     return {"translations": [t.model_dump() for t in result]}
@@ -98,8 +117,9 @@ async def inpaint(
     sessions: SessionManager = Depends(get_sessions),
     scheduler: PipelineScheduler = Depends(get_scheduler),
     registry: ProviderRegistry = Depends(get_registry),
+    event_bus: EventBus = Depends(get_event_bus),
 ):
-    result = await _run_stage(page_id, PipelineStage.INPAINT, sessions, scheduler, registry)
+    result = await _run_stage(page_id, PipelineStage.INPAINT, sessions, scheduler, registry, event_bus)
     if isinstance(result, JSONResponse):
         return result
     return {"artifact_url": f"/api/pages/{page_id}/artifacts/inpaint"}
@@ -111,8 +131,9 @@ async def render(
     sessions: SessionManager = Depends(get_sessions),
     scheduler: PipelineScheduler = Depends(get_scheduler),
     registry: ProviderRegistry = Depends(get_registry),
+    event_bus: EventBus = Depends(get_event_bus),
 ):
-    result = await _run_stage(page_id, PipelineStage.RENDER, sessions, scheduler, registry)
+    result = await _run_stage(page_id, PipelineStage.RENDER, sessions, scheduler, registry, event_bus)
     if isinstance(result, JSONResponse):
         return result
     return {"artifact_url": f"/api/pages/{page_id}/artifacts/render"}

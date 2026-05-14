@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { useParams } from "react-router";
 import { useQuery } from "@tanstack/react-query";
 import { api } from "../api/client";
@@ -27,6 +27,29 @@ export default function WorkspaceView() {
   const selectedIdx = useWorkspaceStore((s) => s.selectedRegionIndex);
   const selectRegion = useWorkspaceStore((s) => s.selectRegion);
   const [regions, setRegions] = useState<TextRegion[]>([]);
+
+  const stageFns: Record<string, (id: string) => Promise<{ loading: boolean; model?: string }>> = {
+    detect: api.detect, ocr: api.ocr, translate: api.translate,
+    inpaint: api.inpaint, render: api.render,
+  };
+
+  const retryStageRef = useRef<((stage: PipelineStage) => void) | null>(null);
+
+  const retryStage = useCallback(async (stage: PipelineStage) => {
+    if (!pageId) return;
+    try {
+      const result = await stageFns[stage](pageId);
+      if (result.loading) {
+        usePipelineStore.getState().setLoadingModel(result.model ?? null);
+        return;
+      }
+      usePipelineStore.getState().completeStage(stage);
+    } catch (err) {
+      usePipelineStore.getState().setError((err as Error).message);
+    }
+  }, [pageId]);
+
+  retryStageRef.current = retryStage;
 
   const { data: pageDetail } = useQuery({
     queryKey: ["page", pageId],
@@ -64,13 +87,21 @@ export default function WorkspaceView() {
         usePipelineStore.getState().completeStage(event.stage as PipelineStage);
       }
       if (event.type === "model_loaded") {
-        usePipelineStore.getState().setLoadingModel(null);
+        const store = usePipelineStore.getState();
+        store.setLoadingModel(null);
+        const pending = store.runningStage;
+        if (pending) {
+          retryStageRef.current?.(pending);
+        }
       }
       if (event.type === "model_load_error") {
-        usePipelineStore.getState().setError(`Model load failed: ${event.error}`);
+        usePipelineStore.getState().setError(`Model load failed: ${"error" in event ? event.error : "unknown"}`);
+      }
+      if (event.type === "stage_error" && "pageId" in event && event.pageId === pageId) {
+        usePipelineStore.getState().setError(`Stage failed: ${"error" in event ? event.error : "unknown"}`);
       }
     };
-    es.connect(pageId);
+    es.connect();
     return () => es.disconnect();
   }, [pageId]);
 
