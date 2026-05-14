@@ -113,7 +113,7 @@ export default function WorkspaceView() {
 
   return (
     <div className="flex h-full flex-col">
-      <PipelineToolbar pageId={pageId} />
+      <PipelineToolbar pageId={pageId} chapterId={chapterId} />
       <div className="flex flex-1 overflow-hidden">
         <PageListSidebar currentPageId={pageId} chapterId={chapterId} />
         <div className="flex flex-1 flex-col overflow-hidden">

@@ -1,11 +1,14 @@
-import { useCallback } from "react";
+import { useState, useCallback, useEffect } from "react";
 import { api } from "../../api/client";
 import { usePipelineStore } from "../../stores/pipelineStore";
 import { useToastStore } from "../../stores/toastStore";
 import { PIPELINE_STAGES, STAGE_DEPENDENCIES, type PipelineStage } from "../../api/types";
+import ExportDialog, { type ExportPage } from "./ExportDialog";
+import { libraryDb } from "../../db/libraryDb";
 
 interface Props {
   pageId: string;
+  chapterId: string | null;
 }
 
 const STAGE_COLORS: Record<PipelineStage, string> = {
@@ -25,13 +28,43 @@ const stageFns: Record<PipelineStage, (id: string) => Promise<{ loading: boolean
   render: api.render,
 };
 
-export default function PipelineToolbar({ pageId }: Props) {
+export default function PipelineToolbar({ pageId, chapterId }: Props) {
   const completed = usePipelineStore((s) => s.completedStages);
   const running = usePipelineStore((s) => s.runningStage);
   const loadingModel = usePipelineStore((s) => s.loadingModel);
   const error = usePipelineStore((s) => s.error);
   const { startStage, completeStage, setLoadingModel, setError, setCompletedStages } = usePipelineStore();
   const toast = useToastStore((s) => s.show);
+
+  const [showExportDialog, setShowExportDialog] = useState(false);
+  const [exportPages, setExportPages] = useState<ExportPage[]>([]);
+  const [seriesName, setSeriesName] = useState("");
+  const [chapterNumber, setChapterNumber] = useState(0);
+
+  useEffect(() => {
+    if (!chapterId || !showExportDialog) return;
+    (async () => {
+      const db = await libraryDb();
+      const chapter = await db.get("chapters", chapterId);
+      if (!chapter) return;
+      const series = await db.get("series", chapter.seriesId);
+      setSeriesName(series?.name ?? "export");
+      setChapterNumber(chapter.number);
+
+      const pages = await db.getAllFromIndex("pages", "by-chapter", chapterId);
+      const details = await Promise.all(
+        pages.map(async (p) => {
+          try {
+            const detail = await api.getPage(p.serverPageId);
+            return { serverPageId: p.serverPageId, sortOrder: p.sortOrder, completedStages: detail.completedStages };
+          } catch {
+            return { serverPageId: p.serverPageId, sortOrder: p.sortOrder, completedStages: [] as string[] };
+          }
+        })
+      );
+      setExportPages(details);
+    })();
+  }, [chapterId, showExportDialog]);
 
   const runStage = useCallback(async (stage: PipelineStage) => {
     startStage(stage);
@@ -117,6 +150,21 @@ export default function PipelineToolbar({ pageId }: Props) {
         className="rounded bg-neutral-700 px-3 py-1.5 text-xs font-medium hover:bg-neutral-600 disabled:cursor-not-allowed disabled:opacity-40">
         Export PNG
       </button>
+
+      <button disabled={!chapterId} onClick={() => setShowExportDialog(true)}
+        className="rounded bg-neutral-700 px-3 py-1.5 text-xs font-medium hover:bg-neutral-600 disabled:cursor-not-allowed disabled:opacity-40">
+        Export Chapter
+      </button>
+
+      {showExportDialog && (
+        <ExportDialog
+          open={showExportDialog}
+          onClose={() => setShowExportDialog(false)}
+          pages={exportPages}
+          seriesName={seriesName}
+          chapterNumber={chapterNumber}
+        />
+      )}
 
       {error && <span className="ml-2 text-xs text-red-400">{error}</span>}
     </div>
