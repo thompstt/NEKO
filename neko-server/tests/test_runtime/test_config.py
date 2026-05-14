@@ -227,8 +227,11 @@ def test_config_save_omits_font_path_when_none(tmp_path: Path):
     assert "font_path" not in data
 
 
-def test_config_has_google_and_font_fields():
+def test_config_has_google_and_font_fields(monkeypatch, tmp_path):
+    from neko.runtime import config as cfg_mod
     from neko.runtime.config import ServerConfig
+    monkeypatch.delenv("GOOGLE_API_KEY", raising=False)
+    monkeypatch.setattr(cfg_mod, "SECRETS_PATH", tmp_path / "nope.toml")
     cfg = ServerConfig()
     assert cfg.google_api_key is None
     assert cfg.font_path is None
