@@ -298,3 +298,16 @@ struct AddModelRequest: Codable {
         case filename, stage
     }
 }
+
+// MARK: - Translation secrets
+
+/// Presence-only status — server never returns the actual key values.
+struct SecretsStatus: Codable {
+    let deeplApiKey: Bool
+    let googleApiKey: Bool
+
+    enum CodingKeys: String, CodingKey {
+        case deeplApiKey = "deepl_api_key"
+        case googleApiKey = "google_api_key"
+    }
+}

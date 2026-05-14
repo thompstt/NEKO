@@ -221,6 +221,7 @@ struct CanvasView: View {
             )
             .onAppear {
                 keyDownMonitor = NSEvent.addLocalMonitorForEvents(matching: .keyDown) { event in
+                    if isEditingText() { return event }
                     if event.keyCode == 49 {
                         if !event.isARepeat {
                             viewModel.isSpaceHeld = true
@@ -238,6 +239,7 @@ struct CanvasView: View {
                     return event
                 }
                 keyUpMonitor = NSEvent.addLocalMonitorForEvents(matching: .keyUp) { event in
+                    if isEditingText() { return event }
                     if event.keyCode == 49 {
                         viewModel.isSpaceHeld = false
                         return nil
@@ -305,4 +307,15 @@ struct CanvasView: View {
         let scale = min(widthRatio, heightRatio)
         return CGSize(width: imageSize.width * scale, height: imageSize.height * scale)
     }
+}
+
+/// True when the key window's first responder is an editable text view —
+/// in which case the canvas's NSEvent monitor must pass the key through
+/// so the user can type, backspace, paste, etc. in TextFields anywhere
+/// in the app (notably Settings).
+private func isEditingText() -> Bool {
+    guard let responder = NSApp.keyWindow?.firstResponder else { return false }
+    if let textView = responder as? NSTextView, textView.isEditable { return true }
+    return responder.isKind(of: NSTextView.self)
+        || responder is NSText
 }

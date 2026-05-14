@@ -170,6 +170,78 @@ async def delete_model_cache(
     return {"status": "uncached" if removed else "not_cached", "model_id": model_id}
 
 
+# ---------------------------------------------------------------------------
+# Secrets (translation API keys)
+# ---------------------------------------------------------------------------
+
+
+@config_router.get("/config/secrets")
+async def get_secrets_status(request: Request):
+    """Return presence-only status of translation API keys.
+
+    Never returns the values themselves. Used by the Settings UI to show
+    a "Set ✓" / "Not set" badge per field.
+    """
+    config = request.app.state.config
+    return {
+        "deepl_api_key": bool(config.deepl_api_key),
+        "google_api_key": bool(config.google_api_key),
+    }
+
+
+@config_router.put("/config/secrets")
+async def update_secrets(request: Request, registry: ProviderRegistry = Depends(get_registry)):
+    """Update one or more translation API keys.
+
+    Body fields are all optional. Pass a string to set, ``null`` to clear,
+    or omit the field to leave it unchanged. Persists to
+    ``~/.neko/secrets.toml`` and rebuilds the affected translator providers
+    so the new key takes effect without a server restart.
+    """
+    body = await request.json()
+    config = request.app.state.config
+
+    # Only act on fields actually present in the body so callers can update
+    # one key without touching the other.
+    changed: list[str] = []
+    if "deepl_api_key" in body:
+        value = body["deepl_api_key"]
+        if value is not None and not isinstance(value, str):
+            raise HTTPException(status_code=422, detail="deepl_api_key must be a string or null")
+        config.deepl_api_key = value or None
+        changed.append("deepl")
+    if "google_api_key" in body:
+        value = body["google_api_key"]
+        if value is not None and not isinstance(value, str):
+            raise HTTPException(status_code=422, detail="google_api_key must be a string or null")
+        config.google_api_key = value or None
+        changed.append("google")
+
+    config.save_secrets()
+
+    # Rebuild affected translator providers so subsequent loads pick up the
+    # new keys. If the old instance is loaded, unload it first.
+    from neko.core.enums import PipelineStage
+    from neko.providers.translation.deepl import DeepLTranslator
+    from neko.providers.translation.google_translate import GoogleTranslator
+
+    if "deepl" in changed:
+        prev = registry.get_registered(PipelineStage.TRANSLATE, "deepl")
+        if prev is not None and prev.is_loaded:
+            await prev.unload()
+        registry.register(DeepLTranslator(api_key=config.deepl_api_key))
+    if "google" in changed:
+        prev = registry.get_registered(PipelineStage.TRANSLATE, "google-translate")
+        if prev is not None and prev.is_loaded:
+            await prev.unload()
+        registry.register(GoogleTranslator(api_key=config.google_api_key))
+
+    return {
+        "deepl_api_key": bool(config.deepl_api_key),
+        "google_api_key": bool(config.google_api_key),
+    }
+
+
 @config_router.post("/config/models/{model_id}/download/cancel")
 async def cancel_model_download(
     model_id: str,

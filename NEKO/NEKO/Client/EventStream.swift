@@ -1,6 +1,7 @@
 import Foundation
 
 enum ServerEvent: Sendable {
+    case connected
     case modelLoading(stage: String, provider: String)
     case modelLoaded(stage: String, provider: String)
     case modelLoadError(stage: String, provider: String, error: String)
@@ -15,32 +16,50 @@ enum ServerEvent: Sendable {
     case keepalive
 }
 
+/// Single SSE connection fanned out to N consumers. Each ``subscribe()`` call
+/// returns an independent ``AsyncStream`` that receives every event. The
+/// underlying HTTP connection is opened on first subscribe and torn down when
+/// the last subscriber's stream terminates.
+@MainActor
 @Observable
 final class EventStream {
     var isConnected = false
-    var onConnect: (() -> Void)?
 
     private let connection: ServerConnection
     private var streamTask: Task<Void, Never>?
-    private var continuation: AsyncStream<ServerEvent>.Continuation?
+    private var subscribers: [UUID: AsyncStream<ServerEvent>.Continuation] = [:]
 
     init(connection: ServerConnection) {
         self.connection = connection
     }
 
-    func connect() -> AsyncStream<ServerEvent> {
-        disconnect()
-
+    /// Returns a stream that yields every server event (including a synthetic
+    /// ``.connected`` on each successful (re)connect). Cancel the iterating
+    /// task or let the stream go out of scope to unsubscribe.
+    func subscribe() -> AsyncStream<ServerEvent> {
+        let id = UUID()
         let (stream, continuation) = AsyncStream.makeStream(of: ServerEvent.self)
-        self.continuation = continuation
+        subscribers[id] = continuation
+        continuation.onTermination = { [weak self] _ in
+            Task { @MainActor [weak self] in
+                self?.subscribers.removeValue(forKey: id)
+                if self?.subscribers.isEmpty == true {
+                    self?.stop()
+                }
+            }
+        }
+        start()
+        return stream
+    }
 
+    private func start() {
+        guard streamTask == nil else { return }
         streamTask = Task { [weak self] in
             guard let self else { return }
             var backoff: UInt64 = 1_000_000_000
-
             while !Task.isCancelled {
                 do {
-                    try await self.openStream(continuation: continuation)
+                    try await self.openStream()
                     backoff = 1_000_000_000
                 } catch {
                     if Task.isCancelled { break }
@@ -49,22 +68,22 @@ final class EventStream {
                     backoff = min(backoff * 2, 30_000_000_000)
                 }
             }
-
-            continuation.finish()
         }
-
-        return stream
     }
 
-    func disconnect() {
+    private func stop() {
         streamTask?.cancel()
         streamTask = nil
-        continuation?.finish()
-        continuation = nil
         isConnected = false
     }
 
-    private func openStream(continuation: AsyncStream<ServerEvent>.Continuation) async throws {
+    private func broadcast(_ event: ServerEvent) {
+        for continuation in subscribers.values {
+            continuation.yield(event)
+        }
+    }
+
+    private func openStream() async throws {
         let request = connection.makeRequest(path: "/events")
         let (bytes, response) = try await connection.session.bytes(for: request)
 
@@ -74,7 +93,7 @@ final class EventStream {
 
         await MainActor.run {
             self.isConnected = true
-            self.onConnect?()
+            self.broadcast(.connected)
         }
 
         for try await line in bytes.lines {
@@ -83,15 +102,15 @@ final class EventStream {
             if line.hasPrefix("data:") {
                 let jsonString = String(line.dropFirst(5)).trimmingCharacters(in: .whitespaces)
                 if let event = parseEvent(jsonString) {
-                    continuation.yield(event)
+                    await MainActor.run { self.broadcast(event) }
                 }
             } else if line.hasPrefix(":") {
-                continuation.yield(.keepalive)
+                await MainActor.run { self.broadcast(.keepalive) }
             }
         }
     }
 
-    private func parseEvent(_ json: String) -> ServerEvent? {
+    private nonisolated func parseEvent(_ json: String) -> ServerEvent? {
         guard let data = json.data(using: .utf8),
               let dict = try? JSONSerialization.jsonObject(with: data) as? [String: Any] else {
             return nil

@@ -3,6 +3,7 @@ import SwiftUI
 @main
 struct NEKOApp: App {
     @State private var router = AppRouter()
+    @State private var eventStream: EventStream
     private let libraryStore: LibraryStore
     private let libraryViewModel: LibraryViewModel
 
@@ -15,17 +16,20 @@ struct NEKOApp: App {
         let client = NEKOClient(connection: connection)
         self.libraryStore = store
         self.libraryViewModel = LibraryViewModel(store: store, client: client)
+        _eventStream = State(initialValue: EventStream(connection: connection))
     }
 
     var body: some Scene {
         WindowGroup {
             rootView
                 .frame(minWidth: 360, minHeight: 260)
+                .environment(eventStream)
         }
         .windowStyle(.titleBar)
 
         Settings {
             SettingsView()
+                .environment(eventStream)
         }
     }
 

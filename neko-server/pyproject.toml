@@ -24,7 +24,6 @@ dependencies = [
     "onnxruntime>=1.17",
     "Pillow",
     "tomli-w",
-    "google-cloud-translate>=3.15.0",
 ]
 
 [project.optional-dependencies]

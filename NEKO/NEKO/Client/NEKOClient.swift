@@ -245,6 +245,37 @@ final class NEKOClient: Sendable {
         try checkHTTPResponse(response, data: data)
     }
 
+    // MARK: - Translation API keys
+
+    /// Presence-only status (server never returns the secret values).
+    func getSecretsStatus() async throws -> SecretsStatus {
+        let request = connection.makeRequest(path: "/config/secrets")
+        let (data, response) = try await connection.session.data(for: request)
+        try checkHTTPResponse(response, data: data)
+        return try decoder.decode(SecretsStatus.self, from: data)
+    }
+
+    /// Update one or more translation API keys. Pass ``nil`` to leave a
+    /// field unchanged; pass an empty string to clear it server-side.
+    ///
+    /// Encodes manually via ``JSONSerialization`` because the server
+    /// distinguishes three states per field (absent / null / string) and
+    /// Swift's ``JSONEncoder`` cannot emit ``null`` for optional values —
+    /// it omits them, which would collapse "clear" into "unchanged".
+    func updateSecrets(deepl: String? = nil, google: String? = nil) async throws -> SecretsStatus {
+        var body: [String: Any] = [:]
+        if let deepl { body["deepl_api_key"] = deepl.isEmpty ? NSNull() : deepl }
+        if let google { body["google_api_key"] = google.isEmpty ? NSNull() : google }
+
+        var request = connection.makeRequest(path: "/config/secrets", method: "PUT")
+        request.setValue("application/json", forHTTPHeaderField: "Content-Type")
+        request.httpBody = try JSONSerialization.data(withJSONObject: body)
+
+        let (data, response) = try await connection.session.data(for: request)
+        try checkHTTPResponse(response, data: data)
+        return try decoder.decode(SecretsStatus.self, from: data)
+    }
+
     // MARK: - Image artifact helper
 
     func fetchArtifactImage(_ pageId: String, stage: String) async throws -> CGImage {

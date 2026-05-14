@@ -1,11 +1,18 @@
+"""Google Translation v2 Basic — REST-only, API-key auth.
+
+We deliberately use v2 instead of v3 because:
+- v2 accepts a simple API key, v3 requires service-account JWT + OAuth exchange.
+- The features we'd lose moving from v3 to v2 (glossary, AutoML custom models,
+  adaptive translation, document translation, long-running batch jobs) are not
+  used today. If you need any of them, switch this provider back to v3 and
+  reintroduce ``google-auth`` for token handling.
+"""
 from __future__ import annotations
 
-import json
+import asyncio
 import logging
-from pathlib import Path
 
-from google.cloud.translate_v3 import TranslationServiceAsyncClient
-from google.oauth2 import service_account
+import httpx
 
 from neko.core.enums import PipelineStage, ResourceType
 from neko.core.models import RecognizedText, TranslatedText
@@ -20,50 +27,23 @@ class GoogleTranslator(TranslatorProvider):
     resource_type = ResourceType.NETWORK
 
     SOURCE_LANG = "ja"
-    TARGET_LANG = "en-US"
+    TARGET_LANG = "en"
     BATCH_SIZE = 128
+    URL = "https://translation.googleapis.com/language/translate/v2"
 
-    def __init__(
-        self,
-        credentials_path: str | None = None,
-        project_id: str | None = None,
-    ) -> None:
-        self._credentials_path = credentials_path
-        self._project_id = project_id
-        self._client: TranslationServiceAsyncClient | None = None
-        self._parent: str | None = None
+    def __init__(self, api_key: str | None = None) -> None:
+        self._api_key = api_key
         self._loaded = False
 
     async def load(self, progress_callback=None) -> None:
-        if not self._credentials_path:
+        if not self._api_key:
             raise RuntimeError(
-                "GOOGLE_APPLICATION_CREDENTIALS not set — configure it in .env "
+                "GOOGLE_API_KEY not set — configure it in .env or in Settings "
                 "to use the Google translator"
             )
-        creds_path = Path(self._credentials_path).expanduser()
-        if not creds_path.exists():
-            raise RuntimeError(
-                f"Google credentials file not found: {creds_path}"
-            )
-
-        project_id = self._project_id
-        if not project_id:
-            with open(creds_path) as f:
-                creds_json = json.load(f)
-            project_id = creds_json.get("project_id")
-            if not project_id:
-                raise RuntimeError(
-                    "GOOGLE_PROJECT_ID not set and credentials JSON has no project_id"
-                )
-
-        credentials = service_account.Credentials.from_service_account_file(str(creds_path))
-        self._client = TranslationServiceAsyncClient(credentials=credentials)
-        self._parent = f"projects/{project_id}/locations/global"
         self._loaded = True
 
     async def unload(self) -> None:
-        self._client = None
-        self._parent = None
         self._loaded = False
 
     @property
@@ -74,31 +54,61 @@ class GoogleTranslator(TranslatorProvider):
         if not self._loaded:
             raise RuntimeError("GoogleTranslator.translate() called before load()")
         non_empty_indices = [i for i, t in enumerate(texts) if t.text and t.text.strip()]
+        if not non_empty_indices:
+            return [
+                TranslatedText(original=texts[i], translated_text="")
+                for i in range(len(texts))
+            ]
         results: list[str] = [""] * len(texts)
 
-        for start in range(0, len(non_empty_indices), self.BATCH_SIZE):
-            chunk_idx = non_empty_indices[start : start + self.BATCH_SIZE]
-            request = {
-                "parent": self._parent,
-                "contents": [texts[i].text for i in chunk_idx],
-                "mime_type": "text/plain",
-                "source_language_code": self.SOURCE_LANG,
-                "target_language_code": self.TARGET_LANG,
-            }
-            try:
-                response = await self._client.translate_text(request=request)
-            except Exception as exc:
-                raise RuntimeError(f"Google translation request failed: {exc}") from exc
-
-            translations = list(response.translations)
-            if len(translations) != len(chunk_idx):
-                raise RuntimeError(
-                    f"Google returned {len(translations)} translations for {len(chunk_idx)} inputs"
-                )
-            for src_idx, tr in zip(chunk_idx, translations):
-                results[src_idx] = tr.translated_text
+        async with httpx.AsyncClient(timeout=30.0) as client:
+            for start in range(0, len(non_empty_indices), self.BATCH_SIZE):
+                chunk_idx = non_empty_indices[start : start + self.BATCH_SIZE]
+                payload = {
+                    "q": [texts[i].text for i in chunk_idx],
+                    "source": self.SOURCE_LANG,
+                    "target": self.TARGET_LANG,
+                    "format": "text",
+                }
+                resp = await self._post_with_retry(client, payload)
+                if resp.status_code != 200:
+                    raise RuntimeError(
+                        f"Google translation request failed: {resp.status_code} "
+                        f"{getattr(resp, 'text', '')}"
+                    )
+                translations = resp.json().get("data", {}).get("translations", [])
+                if len(translations) != len(chunk_idx):
+                    raise RuntimeError(
+                        f"Google returned {len(translations)} translations "
+                        f"for {len(chunk_idx)} inputs"
+                    )
+                for src_idx, tr in zip(chunk_idx, translations):
+                    results[src_idx] = tr.get("translatedText", "")
 
         return [
             TranslatedText(original=texts[i], translated_text=results[i])
             for i in range(len(texts))
         ]
+
+    async def _post_with_retry(
+        self,
+        client: httpx.AsyncClient,
+        payload: dict,
+    ) -> httpx.Response:
+        params = {"key": self._api_key}
+        for attempt in (0, 1):
+            try:
+                resp = await client.post(self.URL, params=params, json=payload)
+            except httpx.HTTPError as exc:
+                if attempt == 0:
+                    await asyncio.sleep(1.0)
+                    continue
+                raise RuntimeError(f"Google translation request failed: {exc}") from exc
+
+            if resp.status_code < 500 and resp.status_code != 429:
+                return resp
+            if attempt == 0:
+                await asyncio.sleep(1.0)
+                continue
+            return resp
+        return resp

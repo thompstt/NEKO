@@ -230,15 +230,12 @@ def test_config_save_omits_font_path_when_none(tmp_path: Path):
 def test_config_has_google_and_font_fields():
     from neko.runtime.config import ServerConfig
     cfg = ServerConfig()
-    assert cfg.google_application_credentials is None
-    assert cfg.google_project_id is None
+    assert cfg.google_api_key is None
     assert cfg.font_path is None
 
 
-def test_config_reads_google_creds_from_env(monkeypatch):
+def test_config_reads_google_api_key_from_env(monkeypatch):
     from neko.runtime.config import ServerConfig
-    monkeypatch.setenv("GOOGLE_APPLICATION_CREDENTIALS", "/tmp/creds.json")
-    monkeypatch.setenv("GOOGLE_PROJECT_ID", "my-project")
+    monkeypatch.setenv("GOOGLE_API_KEY", "gk-abc123")
     cfg = ServerConfig()
-    assert cfg.google_application_credentials == "/tmp/creds.json"
-    assert cfg.google_project_id == "my-project"
+    assert cfg.google_api_key == "gk-abc123"

@@ -1,10 +1,13 @@
 """Runtime configuration for neko-server.
 
 Reads secrets from environment variables / .env files and preferences
-from a TOML config file.
+from a TOML config file. Secrets set via the Settings UI are also persisted
+to ``~/.neko/secrets.toml`` (chmod 0600) and merged in at startup with
+env / .env values winning over the file.
 """
 from __future__ import annotations
 
+import os
 import tomli
 import tomli_w
 from pathlib import Path
@@ -14,6 +17,10 @@ from pydantic import model_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 from neko.core.enums import PipelineStage
+
+
+SECRETS_PATH = Path("~/.neko/secrets.toml").expanduser()
+_SECRET_FIELDS = ("deepl_api_key", "google_api_key")
 
 _DEFAULT_PROVIDERS: dict[PipelineStage, str] = {
     PipelineStage.DETECT: "rtdetr-comic",
@@ -32,13 +39,12 @@ class ServerConfig(BaseSettings):
         populate_by_name=True,
     )
 
-    # --- Secrets (from env / .env) ---
+    # --- Secrets (from env / .env / ~/.neko/secrets.toml) ---
     deepl_api_key: str | None = None
+    google_api_key: str | None = None
     google_vision_api_key: str | None = None
     stability_api_key: str | None = None
     neko_auth_token: str | None = None
-    google_application_credentials: str | None = None
-    google_project_id: str | None = None
 
     # --- Preferences (from TOML) ---
     host: str = "0.0.0.0"
@@ -60,6 +66,19 @@ class ServerConfig(BaseSettings):
         """Merge TOML file values into config data before validation."""
         if not isinstance(data, dict):
             return data
+
+        # Layer secrets.toml under env / .env values: only set a secret from
+        # the file if it wasn't already provided by env. This matches the
+        # existing pattern for the preferences TOML below.
+        if SECRETS_PATH.exists():
+            try:
+                with open(SECRETS_PATH, "rb") as f:
+                    secrets = tomli.load(f)
+            except (OSError, tomli.TOMLDecodeError):
+                secrets = {}
+            for field in _SECRET_FIELDS:
+                if field in secrets and field not in data:
+                    data[field] = secrets[field]
 
         config_path = data.get("config_path")
         if config_path is None:
@@ -132,3 +151,35 @@ class ServerConfig(BaseSettings):
         self.config_path.parent.mkdir(parents=True, exist_ok=True)
         with open(self.config_path, "wb") as f:
             tomli_w.dump(data, f)
+
+    def save_secrets(self) -> None:
+        """Persist API keys to ``~/.neko/secrets.toml`` with chmod 0600.
+
+        Only non-None values are written; ``None`` clears the file entry.
+        Env-injected values are NOT round-tripped — only fields the caller
+        explicitly set on this config instance via PUT are surfaced.
+        """
+        SECRETS_PATH.parent.mkdir(parents=True, exist_ok=True)
+        existing: dict[str, Any] = {}
+        if SECRETS_PATH.exists():
+            try:
+                with open(SECRETS_PATH, "rb") as f:
+                    existing = tomli.load(f)
+            except (OSError, tomli.TOMLDecodeError):
+                existing = {}
+
+        for field in _SECRET_FIELDS:
+            value = getattr(self, field)
+            if value is None:
+                existing.pop(field, None)
+            else:
+                existing[field] = value
+
+        with open(SECRETS_PATH, "wb") as f:
+            tomli_w.dump(existing, f)
+        try:
+            os.chmod(SECRETS_PATH, 0o600)
+        except OSError:
+            # File-perm tightening is best-effort on platforms that allow it;
+            # don't fail the write if chmod is unsupported.
+            pass

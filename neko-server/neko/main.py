@@ -157,10 +157,7 @@ def create_app(config_path=None, env_file=None) -> FastAPI:
         registry.register(AOTProvider(downloads=download_manager))
         registry.register(StabilityInpainter())
         registry.register(DeepLTranslator(api_key=config.deepl_api_key))
-        registry.register(GoogleTranslator(
-            credentials_path=config.google_application_credentials,
-            project_id=config.google_project_id,
-        ))
+        registry.register(GoogleTranslator(api_key=config.google_api_key))
         registry.register(NekoRenderer(font_path=config.font_path))
 
         for stage, name in config.active_providers.items():

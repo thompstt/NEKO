@@ -118,6 +118,16 @@ def _run_serve(args: argparse.Namespace) -> int:
 
     console.print(f"  Starting neko-server on http://{host}:{port} ...")
     start = time.monotonic()
+    reload_kwargs: dict = {}
+    if args.reload:
+        neko_pkg_dir = str(Path(__file__).resolve().parent)
+        reload_kwargs["reload_dirs"] = [neko_pkg_dir]
+        reload_kwargs["reload_excludes"] = [
+            "*.pyc",
+            "__pycache__",
+            ".git",
+            ".DS_Store",
+        ]
     try:
         uvicorn.run(
             app_target,
@@ -127,6 +137,7 @@ def _run_serve(args: argparse.Namespace) -> int:
             factory=factory,
             log_config=None,
             access_log=True,
+            **reload_kwargs,
         )
     except KeyboardInterrupt:
         pass
