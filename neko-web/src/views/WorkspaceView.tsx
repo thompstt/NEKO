@@ -12,6 +12,7 @@ import Canvas from "../components/workspace/Canvas";
 import DetectionTuningPanel from "../components/workspace/DetectionTuningPanel";
 import RegionEditor from "../components/workspace/RegionEditor";
 import { libraryDb } from "../db/libraryDb";
+import { useReconciliation } from "../hooks/useReconciliation";
 
 export default function WorkspaceView() {
   const { pageId } = useParams<{ pageId: string }>();
@@ -50,6 +51,8 @@ export default function WorkspaceView() {
   }, [pageId]);
 
   retryStageRef.current = retryStage;
+
+  const { onReconnected } = useReconciliation(pageId);
 
   const { data: pageDetail } = useQuery({
     queryKey: ["page", pageId],
@@ -101,9 +104,10 @@ export default function WorkspaceView() {
         usePipelineStore.getState().setError(`Stage failed: ${"error" in event ? event.error : "unknown"}`);
       }
     };
+    es.onConnected = () => { onReconnected(); };
     es.connect();
     return () => es.disconnect();
-  }, [pageId]);
+  }, [pageId, onReconnected]);
 
   if (!pageId) return <div className="p-6 text-neutral-500">No page selected</div>;
 
