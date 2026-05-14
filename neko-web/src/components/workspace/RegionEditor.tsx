@@ -2,7 +2,8 @@ import { useEffect, useState } from "react";
 import { api } from "../../api/client";
 import { useToastStore } from "../../stores/toastStore";
 import { usePipelineStore } from "../../stores/pipelineStore";
-import type { TextRegion, OcrResponse, TranslationResponse, RegionType } from "../../api/types";
+import TextStylePanel from "./TextStylePanel";
+import type { TextRegion, OcrResponse, RegionType } from "../../api/types";
 
 interface Props {
   pageId: string;
@@ -18,20 +19,12 @@ export default function RegionEditor({ pageId, regionIndex, regions, onRegionsCh
   const toast = useToastStore((s) => s.show);
 
   const [editedOcr, setEditedOcr] = useState("");
-  const [editedTranslation, setEditedTranslation] = useState("");
   const [editedType, setEditedType] = useState<RegionType>(region?.regionType ?? "bubble");
 
   useEffect(() => {
     if (completed.has("ocr")) {
       api.getArtifactJson<OcrResponse>(pageId, "ocr").then((d) => {
         if (d.texts[regionIndex]) setEditedOcr(d.texts[regionIndex].text);
-      }).catch(() => {});
-    }
-    if (completed.has("translate")) {
-      api.getArtifactJson<TranslationResponse>(pageId, "translate").then((d) => {
-        if (d.translations[regionIndex]) {
-          setEditedTranslation(d.translations[regionIndex].translatedText);
-        }
       }).catch(() => {});
     }
   }, [pageId, regionIndex, completed]);
@@ -95,20 +88,16 @@ export default function RegionEditor({ pageId, regionIndex, regions, onRegionsCh
         </div>
       )}
 
-      {completed.has("translate") && (
-        <div>
-          <label className="mb-1 block text-xs text-neutral-400">Translation</label>
-          <textarea value={editedTranslation} onChange={(e) => setEditedTranslation(e.target.value)} rows={3}
-            className="w-full rounded bg-neutral-700 px-2 py-1.5 text-sm focus:outline-none focus:ring-1 focus:ring-blue-500" />
-        </div>
-      )}
-
       {region.fontHints && (
         <div className="space-y-1 text-xs text-neutral-400">
           <div>Font size: {region.fontHints.fontSize.toFixed(1)}</div>
           <div>Direction: {region.fontHints.direction}</div>
           <div>Color: rgb({region.fontHints.textColor.join(", ")})</div>
         </div>
+      )}
+
+      {completed.has("translate") && (
+        <TextStylePanel pageId={pageId} regionIndex={regionIndex} />
       )}
 
       <div className="flex gap-2 pt-2">
