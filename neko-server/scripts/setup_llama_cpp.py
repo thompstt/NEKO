@@ -1,4 +1,9 @@
-"""Detect host and recommend the right llama-cpp-python install command.
+"""Detect host and recommend the right llama.cpp install command.
+
+PaddleOCR-VL needs llama.cpp's native ``llama-server`` binary (its mtmd
+multimodal layer handles Ernie-4.5-VL; the older llama-cpp-python server
+does not). This script prints the install command for the detected host
+and, with ``--apply``, runs it where shell-applicable.
 
 Self-contained: no imports from the neko package. Safe to run before
 ``pip install -e .`` in a fresh checkout.
@@ -17,21 +22,27 @@ import sys
 from dataclasses import dataclass
 
 
-CUDA_WHEEL_INDEX_CU124 = "https://abetlen.github.io/llama-cpp-python/whl/cu124/"
-CUDA_WHEEL_INDEX_CU121 = "https://abetlen.github.io/llama-cpp-python/whl/cu121/"
-PYPI_PLAIN = "pip install llama-cpp-python"
+# Prebuilt llama.cpp binaries (incl. llama-server) by platform/backend live
+# under the GitHub release artefacts. Linking to /latest avoids pinning to a
+# specific tag in source — users always see the newest build, which matters
+# for recent model-arch support like PaddleOCR-VL/Ernie-VL.
+LLAMA_CPP_RELEASES_URL = "https://github.com/ggml-org/llama.cpp/releases/latest"
+LLAMA_CPP_SOURCE_URL = "https://github.com/ggml-org/llama.cpp"
 
 # Bug: llama.cpp Metal backend produces garbage output on AMD discrete GPUs
 # (ggml-org/llama.cpp#19563). Force Vulkan or CPU for that configuration.
+# This is an engine-level bug; switching from the Python wrapper to native
+# llama.cpp doesn't change it.
 AMD_METAL_BAD_BUG_URL = "https://github.com/ggml-org/llama.cpp/issues/19563"
 
 
 @dataclass(frozen=True)
 class Recommendation:
     label: str          # human-readable target ("Apple Silicon", "Windows + NVIDIA", ...)
-    command: str        # exact shell command to run
+    command: str        # shell command (when ``runnable``) or short instructional string
     rationale: str      # short explanation; may include caveats
     backend: str        # "metal" | "cuda" | "vulkan" | "cpu"
+    runnable: bool = True  # False = manual step (URL download); --apply prints instructions
 
 
 def _macos_gpu_vendor() -> str:
@@ -112,7 +123,7 @@ def detect_gpu_vendor(system: str) -> str:
 
 
 def recommend(system: str, machine: str, gpu_vendor: str) -> Recommendation:
-    """Map (OS, arch, GPU) to an install Recommendation.
+    """Map (OS, arch, GPU) to a llama.cpp install Recommendation.
 
     Args:
         system: ``platform.system()`` value (Darwin / Windows / Linux).
@@ -124,20 +135,20 @@ def recommend(system: str, machine: str, gpu_vendor: str) -> Recommendation:
     if system == "Darwin" and arm and gpu_vendor == "apple":
         return Recommendation(
             label="Apple Silicon Mac",
-            command='CMAKE_ARGS="-DGGML_METAL=on" pip install llama-cpp-python',
-            rationale="Native Metal kernels for Apple GPUs.",
+            command="brew install llama.cpp",
+            rationale="Homebrew ships a Metal-enabled llama.cpp build for Apple GPUs.",
             backend="metal",
         )
 
     if system == "Darwin" and arm:
         return Recommendation(
             label="Apple Silicon Mac (GPU vendor undetected)",
-            command='CMAKE_ARGS="-DGGML_METAL=on" pip install llama-cpp-python',
+            command="brew install llama.cpp",
             rationale=(
                 "Detected arm64 Darwin but could not confirm GPU vendor "
                 "(system_profiler missing or timed out). Apple Silicon has no "
-                "discrete non-Apple GPU, so Metal is the right backend; if your "
-                "host is unusual, fall back to the CPU-only pip install."
+                "discrete non-Apple GPU, so Homebrew's Metal-enabled bottle is "
+                "the right pick."
             ),
             backend="metal",
         )
@@ -145,12 +156,13 @@ def recommend(system: str, machine: str, gpu_vendor: str) -> Recommendation:
     if system == "Darwin" and not arm and gpu_vendor == "amd":
         return Recommendation(
             label="Intel Mac + AMD discrete GPU",
-            command=PYPI_PLAIN,
+            command="brew install llama.cpp",
             rationale=(
                 "Metal backend on AMD discrete GPUs is broken (produces garbage "
-                f"output: {AMD_METAL_BAD_BUG_URL}). CPU-only is the safe default. "
-                "For AMD GPU acceleration, install the Vulkan SDK + MoltenVK and "
-                'use CMAKE_ARGS="-DGGML_VULKAN=on" pip install llama-cpp-python.'
+                f"output: {AMD_METAL_BAD_BUG_URL}). The CPU backend in the "
+                "Homebrew bottle is the safe default; pass ``-ngl 0`` to "
+                "llama-server (already handled by neko's default config). For "
+                "AMD GPU acceleration, build from source with Vulkan + MoltenVK."
             ),
             backend="cpu",
         )
@@ -158,59 +170,91 @@ def recommend(system: str, machine: str, gpu_vendor: str) -> Recommendation:
     if system == "Darwin" and not arm:
         return Recommendation(
             label="Intel Mac (no detected GPU)",
-            command=PYPI_PLAIN,
-            rationale="CPU-only install. Slow but correct.",
+            command="brew install llama.cpp",
+            rationale="Homebrew CPU-backend build. Slow but correct.",
             backend="cpu",
         )
 
     if system == "Windows" and gpu_vendor == "nvidia":
         return Recommendation(
             label="Windows + NVIDIA GPU",
-            command=f"pip install llama-cpp-python --extra-index-url {CUDA_WHEEL_INDEX_CU124}",
+            command=(
+                f"Download CUDA prebuilt: {LLAMA_CPP_RELEASES_URL}"
+                " (pick llama-*-bin-win-cuda-*-x64.zip, extract, add to PATH)"
+            ),
             rationale=(
-                "Pre-built CUDA wheel (cu124). If your CUDA toolkit is older, "
-                f"swap the index for {CUDA_WHEEL_INDEX_CU121}."
+                "Prebuilt CUDA binaries are published per release. Match the "
+                "archive's CUDA suffix (cu11.7 / cu12.4) to your installed "
+                "toolkit. Alternative: build from source with "
+                f"``cmake -B build -DGGML_CUDA=ON && cmake --build build --config Release`` "
+                f"from a checkout of {LLAMA_CPP_SOURCE_URL}."
             ),
             backend="cuda",
+            runnable=False,
         )
 
     if system == "Windows" and gpu_vendor in ("amd", "intel"):
         return Recommendation(
             label=f"Windows + {gpu_vendor.upper()} GPU",
-            command='set CMAKE_ARGS=-DGGML_VULKAN=on && pip install llama-cpp-python',
-            rationale="Vulkan backend native on Windows. Requires Vulkan SDK installed.",
+            command=(
+                f"Download Vulkan prebuilt: {LLAMA_CPP_RELEASES_URL}"
+                " (pick llama-*-bin-win-vulkan-x64.zip, extract, add to PATH)"
+            ),
+            rationale="Vulkan backend is native on Windows. Requires Vulkan runtime installed.",
             backend="vulkan",
+            runnable=False,
         )
 
     if system == "Windows":
         return Recommendation(
             label="Windows (no detected GPU)",
-            command=PYPI_PLAIN,
-            rationale="CPU-only install.",
+            command=(
+                f"Download CPU prebuilt: {LLAMA_CPP_RELEASES_URL}"
+                " (pick llama-*-bin-win-cpu-x64.zip, extract, add to PATH)"
+            ),
+            rationale="CPU-only build. Adequate for testing; slow for production OCR.",
             backend="cpu",
+            runnable=False,
         )
 
     if system == "Linux" and gpu_vendor == "nvidia":
         return Recommendation(
             label="Linux + NVIDIA GPU",
-            command=f"pip install llama-cpp-python --extra-index-url {CUDA_WHEEL_INDEX_CU124}",
-            rationale=f"Pre-built CUDA wheel (cu124). Adjust index to {CUDA_WHEEL_INDEX_CU121} for older toolkits.",
+            command=(
+                f"Download CUDA prebuilt: {LLAMA_CPP_RELEASES_URL}"
+                " (pick llama-*-bin-ubuntu-x64-cuda-*.zip, extract, add to PATH)"
+            ),
+            rationale=(
+                "Prebuilt CUDA binaries published per release. Or build from "
+                f"source: clone {LLAMA_CPP_SOURCE_URL} then "
+                "``cmake -B build -DGGML_CUDA=ON && cmake --build build --config Release``."
+            ),
             backend="cuda",
+            runnable=False,
         )
 
     if system == "Linux" and gpu_vendor in ("amd", "intel"):
         return Recommendation(
             label=f"Linux + {gpu_vendor.upper()} GPU",
-            command='CMAKE_ARGS="-DGGML_VULKAN=on" pip install llama-cpp-python',
+            command=(
+                f"Download Vulkan prebuilt: {LLAMA_CPP_RELEASES_URL}"
+                " (pick llama-*-bin-ubuntu-vulkan-x64.zip, extract, add to PATH)"
+            ),
             rationale="Vulkan backend. Requires Vulkan SDK packages installed.",
             backend="vulkan",
+            runnable=False,
         )
 
     return Recommendation(
         label=f"{system} / {machine} / {gpu_vendor}",
-        command=PYPI_PLAIN,
-        rationale="No specific match — falling back to CPU-only PyPI wheel.",
+        command=(
+            f"Download CPU prebuilt: {LLAMA_CPP_RELEASES_URL}, or build from "
+            f"source ({LLAMA_CPP_SOURCE_URL}) with "
+            "``cmake -B build && cmake --build build --config Release``."
+        ),
+        rationale="No specific match — falling back to CPU-only prebuilt or source build.",
         backend="cpu",
+        runnable=False,
     )
 
 
@@ -238,12 +282,18 @@ def main(argv: list[str] | None = None) -> int:
         print("Re-run with --apply to execute the command (with confirmation).")
         return 0
 
+    if not rec.runnable:
+        print(
+            "This recommendation requires a manual step (download + extract). "
+            "Follow the instructions above; --apply has nothing to run."
+        )
+        return 1
+
     answer = input("Run this command now? [y/N] ").strip().lower()
     if answer != "y":
         print("Aborted.")
         return 1
 
-    # Use shell=True because some commands include env-var prefixes (CMAKE_ARGS=...).
     return subprocess.call(rec.command, shell=True)
 
 

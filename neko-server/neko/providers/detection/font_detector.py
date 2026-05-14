@@ -11,7 +11,7 @@ from PIL import Image
 from neko.core.enums import PipelineStage, ResourceType
 from neko.core.models import TextRegion, FontHints
 from neko.providers.base import FontDetectorProvider
-from neko.runtime.model_manager import ModelManager
+from neko.runtime.download_manager import DownloadManager
 
 log = logging.getLogger(__name__)
 
@@ -103,16 +103,14 @@ class FontDetector(FontDetectorProvider):
     HF_REPO = "ogkalu/yuzumarker-font-detection-onnx"
     HF_FILE = "font-detector.onnx"
 
-    def __init__(self, model_manager: ModelManager | None):
-        self._model_manager = model_manager
+    def __init__(self, downloads: DownloadManager | None):
+        self._downloads = downloads
         self._session = None
 
     async def load(self, progress_callback=None) -> None:
         import onnxruntime as ort
 
-        model_path = await self._model_manager.ensure_model(
-            self.HF_REPO, self.HF_FILE, progress=progress_callback,
-        )
+        model_path = await self._downloads.ensure(self.HF_REPO, self.HF_FILE)
         self._session = ort.InferenceSession(
             str(model_path), providers=["CPUExecutionProvider"],
         )

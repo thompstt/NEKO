@@ -198,3 +198,47 @@ class TestSessionsDir:
         with open(cfg_path, "rb") as f:
             data = tomli.load(f)
         assert data["sessions_dir"] == "/custom/path"
+
+
+def test_config_loads_font_path_from_toml(tmp_path: Path):
+    toml_file = tmp_path / "config.toml"
+    with open(toml_file, "wb") as f:
+        tomli_w.dump({"font_path": "/some/path.ttf"}, f)
+    cfg = ServerConfig(config_path=toml_file)
+    assert cfg.font_path == "/some/path.ttf"
+
+
+def test_config_save_round_trips_font_path(tmp_path: Path):
+    toml_file = tmp_path / "config.toml"
+    cfg = ServerConfig(config_path=toml_file)
+    cfg.font_path = "/x.ttf"
+    cfg.save()
+    cfg2 = ServerConfig(config_path=toml_file)
+    assert cfg2.font_path == "/x.ttf"
+
+
+def test_config_save_omits_font_path_when_none(tmp_path: Path):
+    toml_file = tmp_path / "config.toml"
+    cfg = ServerConfig(config_path=toml_file)
+    assert cfg.font_path is None
+    cfg.save()
+    with open(toml_file, "rb") as f:
+        data = tomli.load(f)
+    assert "font_path" not in data
+
+
+def test_config_has_google_and_font_fields(monkeypatch, tmp_path):
+    from neko.runtime import config as cfg_mod
+    from neko.runtime.config import ServerConfig
+    monkeypatch.delenv("GOOGLE_API_KEY", raising=False)
+    monkeypatch.setattr(cfg_mod, "SECRETS_PATH", tmp_path / "nope.toml")
+    cfg = ServerConfig()
+    assert cfg.google_api_key is None
+    assert cfg.font_path is None
+
+
+def test_config_reads_google_api_key_from_env(monkeypatch):
+    from neko.runtime.config import ServerConfig
+    monkeypatch.setenv("GOOGLE_API_KEY", "gk-abc123")
+    cfg = ServerConfig()
+    assert cfg.google_api_key == "gk-abc123"

@@ -9,7 +9,7 @@ from PIL import Image
 
 from neko.core.enums import PipelineStage, ResourceType
 from neko.providers.base import SegmenterProvider
-from neko.runtime.model_manager import ModelManager
+from neko.runtime.download_manager import DownloadManager
 
 log = logging.getLogger(__name__)
 
@@ -27,16 +27,14 @@ class CTDSegmenter(SegmenterProvider):
     HF_REPO = "mayocream/comic-text-detector-onnx"
     HF_FILE = "comic-text-detector.onnx"
 
-    def __init__(self, model_manager: ModelManager | None):
-        self._model_manager = model_manager
+    def __init__(self, downloads: DownloadManager | None):
+        self._downloads = downloads
         self._session = None
 
     async def load(self, progress_callback=None) -> None:
         import onnxruntime as ort
 
-        model_path = await self._model_manager.ensure_model(
-            self.HF_REPO, self.HF_FILE, progress=progress_callback,
-        )
+        model_path = await self._downloads.ensure(self.HF_REPO, self.HF_FILE)
         self._session = ort.InferenceSession(
             str(model_path), providers=["CPUExecutionProvider"],
         )

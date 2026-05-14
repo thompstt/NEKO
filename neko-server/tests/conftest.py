@@ -190,3 +190,61 @@ def sample_image_bytes():
         + chunk(b'IDAT', compressed)
         + chunk(b'IEND', b'')
     )
+
+
+# --- DownloadManager test helpers ----------------------------------------
+# Shared between runtime/manager tests and api tests.
+
+import asyncio as _asyncio
+from pathlib import Path as _Path
+
+
+class FakeResolver:
+    """Resolver stub for DownloadManager tests.
+
+    Treats every (repo, file) as not yet cached; `commit` simply renames
+    the .part into place under a `cache_dir/{repo_slash_replaced}/` tree.
+    `is_cached` returns True after the blob file exists.
+    """
+
+    def __init__(self, tmp_path: _Path) -> None:
+        self.cache_dir = tmp_path
+        self._cached: set[tuple[str, str]] = set()
+
+    async def resolve(self, repo_id: str, filename: str, cache_dir: _Path):
+        from neko.runtime.hf_resolver import ResolvedFile
+        return ResolvedFile(
+            url=f"https://e/{repo_id}/{filename}",
+            etag=f"etag-{filename}", sha256=None, size=100,
+            blob_path=cache_dir / repo_id.replace("/", "_") / filename,
+            snapshot_path=cache_dir / "snap" / filename,
+            commit_hash="c",
+        )
+
+    async def commit(self, resolved, part_path) -> None:
+        resolved.blob_path.parent.mkdir(parents=True, exist_ok=True)
+        if part_path.exists():
+            part_path.rename(resolved.blob_path)
+
+    def is_cached(self, resolved) -> bool:
+        return resolved.blob_path.exists()
+
+
+class FakeTransfer:
+    """Transfer stub for DownloadManager tests.
+
+    Records calls and writes a sentinel `b'x' * total` payload to
+    `dest_part` once `released` is set. The default-locked event makes
+    it easy to observe queue serialization before the download finishes.
+    """
+
+    def __init__(self) -> None:
+        self.calls: list[tuple[str, _Path]] = []
+        self.released = _asyncio.Event()
+
+    async def fetch(self, *, client, url, dest_part, total, progress, cancel_event, **_):
+        self.calls.append((url, dest_part))
+        await self.released.wait()
+        dest_part.parent.mkdir(parents=True, exist_ok=True)
+        dest_part.write_bytes(b"x" * total)
+        progress(total)

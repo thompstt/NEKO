@@ -82,7 +82,7 @@ final class WorkspaceViewModel {
 
     var loadingStages: Set<String> = []
     var stageProgress: [String: Float] = [:]
-    var isServerConnected: Bool { eventStream.isConnected }
+    var isServerConnected: Bool { eventStream?.isConnected ?? false }
 
     var showOriginal: Bool = false
     var showMaskOverlay: Bool = false
@@ -91,7 +91,7 @@ final class WorkspaceViewModel {
     var drawingRect: CGRect?
 
     let client: NEKOClient
-    let eventStream: EventStream
+    private var eventStream: EventStream?
     let store: WorkspaceStore?
     let libraryStore: LibraryStore?
 
@@ -129,13 +129,11 @@ final class WorkspaceViewModel {
 
     init(
         client: NEKOClient,
-        eventStream: EventStream,
         store: WorkspaceStore? = nil,
         libraryStore: LibraryStore? = nil,
         chapter: Chapter? = nil
     ) {
         self.client = client
-        self.eventStream = eventStream
         self.store = store ?? (try? WorkspaceStore())
         self.libraryStore = libraryStore
         self.chapter = chapter
@@ -156,7 +154,8 @@ final class WorkspaceViewModel {
         }
     }
 
-    func start() {
+    func start(eventStream: EventStream) {
+        self.eventStream = eventStream
         loadFromDisk()
         listenForEvents()
     }
@@ -164,7 +163,7 @@ final class WorkspaceViewModel {
     func stop() {
         eventTask?.cancel()
         eventTask = nil
-        eventStream.disconnect()
+        eventStream = nil
     }
 
     private func persistPage(at index: Int) {
@@ -351,15 +350,11 @@ final class WorkspaceViewModel {
     // MARK: - EventStream
 
     private func listenForEvents() {
-        eventStream.onConnect = { [weak self] in
-            Task { [weak self] in
-                await self?.reconcileWithServer()
-                await self?.resumeInFlight()
-            }
-        }
+        guard let eventStream else { return }
+        let events = eventStream.subscribe()
         eventTask = Task { [weak self] in
             guard let self else { return }
-            for await event in self.eventStream.connect() {
+            for await event in events {
                 if Task.isCancelled { break }
                 await MainActor.run {
                     self.handleEvent(event)
@@ -468,6 +463,12 @@ final class WorkspaceViewModel {
 
     private func handleEvent(_ event: ServerEvent) {
         switch event {
+        case .connected:
+            Task { [weak self] in
+                await self?.reconcileWithServer()
+                await self?.resumeInFlight()
+            }
+
         case .modelLoading(let stage, _):
             loadingStages.insert(stage)
 
@@ -488,8 +489,8 @@ final class WorkspaceViewModel {
         case .stageCompleted(_, let stage):
             stageProgress.removeValue(forKey: stage)
 
-        case .modelDownloadProgress, .modelDownloadComplete,
-             .modelDownloadCancelled, .modelDownloadError:
+        case .downloadQueued, .downloadStarted, .downloadProgress,
+             .downloadComplete, .downloadCancelled, .downloadError:
             break
 
         case .keepalive:

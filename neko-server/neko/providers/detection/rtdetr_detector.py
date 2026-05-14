@@ -12,7 +12,7 @@ from PIL import Image
 from neko.core.enums import PipelineStage, ResourceType, RegionType, BlockType
 from neko.core.models import DetectionResult, TextRegion
 from neko.providers.base import DetectorProvider
-from neko.runtime.model_manager import ModelManager
+from neko.runtime.download_manager import DownloadManager
 
 CLASS_MAP: dict[int, tuple[RegionType, BlockType]] = {
     0: (RegionType.CAPTION, BlockType.TEXT),
@@ -36,19 +36,17 @@ class RTDETRDetector(DetectorProvider):
 
     def __init__(
         self,
-        model_manager: ModelManager | None,
+        downloads: DownloadManager | None,
         confidence: float = 0.5,
     ):
-        self._model_manager = model_manager
+        self._downloads = downloads
         self._session = None
         self._confidence = confidence
 
     async def load(self, progress_callback=None) -> None:
         import onnxruntime as ort
 
-        model_path = await self._model_manager.ensure_model(
-            self.HF_REPO, self.HF_FILE, progress=progress_callback,
-        )
+        model_path = await self._downloads.ensure(self.HF_REPO, self.HF_FILE)
 
         self._session = ort.InferenceSession(
             str(model_path), providers=["CPUExecutionProvider"],

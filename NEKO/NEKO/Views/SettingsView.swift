@@ -9,6 +9,14 @@ struct SettingsView: View {
     @State private var downloadError: String?
     @State private var eventTask: Task<Void, Never>?
 
+    @State private var deeplKey: String = ""
+    @State private var googleKey: String = ""
+    @State private var secretsStatus: SecretsStatus?
+    @State private var secretsSaved = false
+    @State private var secretsError: String?
+
+    @Environment(EventStream.self) private var eventStream
+
     private let keychain = KeychainService()
 
     private var connection: ServerConnection {
@@ -23,11 +31,14 @@ struct SettingsView: View {
                 .tabItem { Label("Server", systemImage: "network") }
             modelsTab
                 .tabItem { Label("Models", systemImage: "cpu") }
+            translationTab
+                .tabItem { Label("Translation", systemImage: "character.bubble") }
         }
         .frame(width: 500, height: 400)
         .onAppear {
             loadSettings()
             fetchModels()
+            fetchSecrets()
             startEventStream()
         }
         .onDisappear {
@@ -170,6 +181,11 @@ struct SettingsView: View {
                     }
                 }
                 .foregroundStyle(.blue)
+            case "queued":
+                let pos = model.queuePosition.map { " (#\($0))" } ?? ""
+                Text("Queued\(pos)")
+                    .font(.caption2.bold())
+                    .foregroundStyle(.orange)
             default:
                 Text("Not Downloaded")
                     .font(.caption2)
@@ -190,7 +206,7 @@ struct SettingsView: View {
             .buttonStyle(.borderless)
             .controlSize(.small)
             .help("Delete cached files (frees disk space, keeps the entry)")
-        case "downloading":
+        case "downloading", "queued":
             Button(role: .destructive) {
                 triggerCancel(model.id)
             } label: {
@@ -264,33 +280,48 @@ struct SettingsView: View {
         }
     }
 
-    /// Subscribe to the server's SSE stream. Apply progress events in-place
+    /// Subscribe to the app-level SSE stream. Apply progress events in-place
     /// to the matching row, and refetch the full list whenever a download
     /// terminates (so status flips between not_downloaded/ready settle on
     /// the source of truth).
     private func startEventStream() {
         eventTask?.cancel()
-        let stream = EventStream(connection: connection)
+        let events = eventStream.subscribe()
         eventTask = Task {
-            for await event in stream.connect() {
+            for await event in events {
                 if Task.isCancelled { break }
                 switch event {
-                case .modelDownloadProgress(let modelId, let progress):
+                case .downloadQueued(let modelId, let position):
+                    await MainActor.run { applyQueued(modelId: modelId, position: position) }
+                case .downloadStarted(let modelId):
+                    await MainActor.run { applyStarted(modelId: modelId) }
+                case .downloadProgress(let modelId, let progress, _, _, _):
                     await MainActor.run { applyProgress(modelId: modelId, progress: Double(progress)) }
-                case .modelDownloadComplete, .modelDownloadCancelled, .modelDownloadError:
+                case .downloadComplete, .downloadCancelled, .downloadError:
                     fetchModels()
                 default:
                     break
                 }
             }
-            stream.disconnect()
         }
     }
 
     private func applyProgress(modelId: String, progress: Double) {
         guard let idx = models.firstIndex(where: { $0.id == modelId }) else { return }
         let existing = models[idx]
-        models[idx] = existing.with(status: "downloading", downloadProgress: progress)
+        models[idx] = existing.with(status: "downloading", downloadProgress: progress, queuePosition: nil)
+    }
+
+    private func applyQueued(modelId: String, position: Int) {
+        guard let idx = models.firstIndex(where: { $0.id == modelId }) else { return }
+        let existing = models[idx]
+        models[idx] = existing.with(status: "queued", downloadProgress: nil, queuePosition: position)
+    }
+
+    private func applyStarted(modelId: String) {
+        guard let idx = models.firstIndex(where: { $0.id == modelId }) else { return }
+        let existing = models[idx]
+        models[idx] = existing.with(status: "downloading", downloadProgress: 0, queuePosition: nil)
     }
 
     // MARK: - Settings Persistence
@@ -305,6 +336,146 @@ struct SettingsView: View {
         try? keychain.save(key: .serverAuthToken, value: authToken)
         saved = true
         DispatchQueue.main.asyncAfter(deadline: .now() + 2) { saved = false }
+    }
+
+    // MARK: - Translation Tab
+
+    private var translationTab: some View {
+        Form {
+            secretRow(
+                title: "DeepL",
+                hint: "From your DeepL account → API keys. Free keys end with ':fx'.",
+                isSet: secretsStatus?.deeplApiKey ?? false,
+                binding: $deeplKey,
+                clear: { clearSecret(.deepl) }
+            )
+
+            Divider()
+
+            secretRow(
+                title: "Google Translate",
+                hint: "Google Cloud Console → Credentials → Create API Key, then restrict it to the Translation API.",
+                isSet: secretsStatus?.googleApiKey ?? false,
+                binding: $googleKey,
+                clear: { clearSecret(.google) }
+            )
+
+            if let secretsError {
+                Text(secretsError)
+                    .font(.caption)
+                    .foregroundStyle(.red)
+            }
+
+            HStack {
+                Spacer()
+                if secretsSaved {
+                    Text("Saved!")
+                        .foregroundStyle(.green)
+                        .font(.caption)
+                }
+                Button("Save") { saveSecrets() }
+                    .buttonStyle(.borderedProminent)
+                    .disabled(deeplKey.isEmpty && googleKey.isEmpty)
+            }
+        }
+        .padding()
+    }
+
+    private func secretRow(
+        title: String,
+        hint: String,
+        isSet: Bool,
+        binding: Binding<String>,
+        clear: @escaping () -> Void
+    ) -> some View {
+        VStack(alignment: .leading, spacing: 4) {
+            HStack {
+                Text(title).font(.headline)
+                Spacer()
+                if isSet {
+                    HStack(spacing: 4) {
+                        Image(systemName: "checkmark.seal.fill")
+                            .foregroundStyle(.green)
+                        Text("Set")
+                            .font(.caption.bold())
+                            .foregroundStyle(.green)
+                        Button(role: .destructive, action: clear) {
+                            Image(systemName: "xmark.circle.fill")
+                        }
+                        .buttonStyle(.borderless)
+                        .controlSize(.small)
+                        .help("Clear this key")
+                    }
+                } else {
+                    Text("Not set")
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                }
+            }
+            SecureField("Enter new key to replace…", text: binding)
+                .textFieldStyle(.roundedBorder)
+            Text(hint)
+                .font(.caption)
+                .foregroundStyle(.secondary)
+        }
+        .padding(.vertical, 4)
+    }
+
+    private enum SecretField { case deepl, google }
+
+    private func fetchSecrets() {
+        let client = NEKOClient(connection: connection)
+        Task {
+            do {
+                let status = try await client.getSecretsStatus()
+                await MainActor.run { secretsStatus = status }
+            } catch {
+                await MainActor.run { secretsError = error.localizedDescription }
+            }
+        }
+    }
+
+    private func saveSecrets() {
+        let client = NEKOClient(connection: connection)
+        let deeplToSend = deeplKey.isEmpty ? nil : deeplKey
+        let googleToSend = googleKey.isEmpty ? nil : googleKey
+        Task {
+            do {
+                let status = try await client.updateSecrets(deepl: deeplToSend, google: googleToSend)
+                if let deeplToSend { try? keychain.save(key: .deeplApiKey, value: deeplToSend) }
+                if let googleToSend { try? keychain.save(key: .googleApiKey, value: googleToSend) }
+                await MainActor.run {
+                    secretsStatus = status
+                    deeplKey = ""
+                    googleKey = ""
+                    secretsError = nil
+                    secretsSaved = true
+                    DispatchQueue.main.asyncAfter(deadline: .now() + 2) { secretsSaved = false }
+                }
+            } catch {
+                await MainActor.run { secretsError = error.localizedDescription }
+            }
+        }
+    }
+
+    private func clearSecret(_ field: SecretField) {
+        let client = NEKOClient(connection: connection)
+        Task {
+            do {
+                let status: SecretsStatus
+                switch field {
+                case .deepl:
+                    status = try await client.updateSecrets(deepl: "")
+                    keychain.delete(key: .deeplApiKey)
+                case .google:
+                    status = try await client.updateSecrets(google: "")
+                    keychain.delete(key: .googleApiKey)
+                }
+                await MainActor.run { secretsStatus = status }
+            } catch {
+                await MainActor.run { secretsError = error.localizedDescription }
+            }
+        }
     }
 }
 

@@ -1,8 +1,6 @@
 """Config and health API router."""
 from __future__ import annotations
 
-import asyncio
-
 from fastapi import APIRouter, Depends, HTTPException, Request, status
 from fastapi.responses import JSONResponse
 
@@ -134,23 +132,20 @@ async def delete_model(model_id: str, registry: ModelRegistry = Depends(get_mode
 
 @config_router.post("/config/models/{model_id}/download")
 async def download_model(model_id: str, request: Request, registry: ModelRegistry = Depends(get_model_registry)):
-    """Trigger download of a model from HuggingFace."""
+    """Enqueue a HuggingFace download via the DownloadManager."""
     try:
         entry = registry.get(model_id)
     except KeyError:
         raise HTTPException(status_code=404, detail=f"Model '{model_id}' not found")
 
-    if entry.status in (ModelStatus.READY, ModelStatus.DOWNLOADING):
+    if entry.status in (ModelStatus.READY, ModelStatus.DOWNLOADING, ModelStatus.QUEUED):
         raise HTTPException(status_code=409, detail=f"Model is already {entry.status.value}")
 
-    event_bus = request.app.state.event_bus
-    model_manager = request.app.state.model_manager
-
-    asyncio.create_task(registry.download(model_id, model_manager, event_bus))
-
+    mgr = request.app.state.download_manager
+    position = await mgr.enqueue(entry)
     return JSONResponse(
         status_code=status.HTTP_202_ACCEPTED,
-        content={"status": "downloading", "model_id": model_id},
+        content={"status": "queued", "position": position, "model_id": model_id},
     )
 
 
@@ -175,22 +170,97 @@ async def delete_model_cache(
     return {"status": "uncached" if removed else "not_cached", "model_id": model_id}
 
 
+# ---------------------------------------------------------------------------
+# Secrets (translation API keys)
+# ---------------------------------------------------------------------------
+
+
+@config_router.get("/config/secrets")
+async def get_secrets_status(request: Request):
+    """Return presence-only status of translation API keys.
+
+    Never returns the values themselves. Used by the Settings UI to show
+    a "Set ✓" / "Not set" badge per field.
+    """
+    config = request.app.state.config
+    return {
+        "deepl_api_key": bool(config.deepl_api_key),
+        "google_api_key": bool(config.google_api_key),
+    }
+
+
+@config_router.put("/config/secrets")
+async def update_secrets(request: Request, registry: ProviderRegistry = Depends(get_registry)):
+    """Update one or more translation API keys.
+
+    Body fields are all optional. Pass a string to set, ``null`` to clear,
+    or omit the field to leave it unchanged. Persists to
+    ``~/.neko/secrets.toml`` and rebuilds the affected translator providers
+    so the new key takes effect without a server restart.
+    """
+    body = await request.json()
+    config = request.app.state.config
+
+    # Only act on fields actually present in the body so callers can update
+    # one key without touching the other.
+    changed: list[str] = []
+    if "deepl_api_key" in body:
+        value = body["deepl_api_key"]
+        if value is not None and not isinstance(value, str):
+            raise HTTPException(status_code=422, detail="deepl_api_key must be a string or null")
+        config.deepl_api_key = value or None
+        changed.append("deepl")
+    if "google_api_key" in body:
+        value = body["google_api_key"]
+        if value is not None and not isinstance(value, str):
+            raise HTTPException(status_code=422, detail="google_api_key must be a string or null")
+        config.google_api_key = value or None
+        changed.append("google")
+
+    config.save_secrets()
+
+    # Rebuild affected translator providers so subsequent loads pick up the
+    # new keys. If the old instance is loaded, unload it first.
+    from neko.core.enums import PipelineStage
+    from neko.providers.translation.deepl import DeepLTranslator
+    from neko.providers.translation.google_translate import GoogleTranslator
+
+    if "deepl" in changed:
+        prev = registry.get_registered(PipelineStage.TRANSLATE, "deepl")
+        if prev is not None and prev.is_loaded:
+            await prev.unload()
+        registry.register(DeepLTranslator(api_key=config.deepl_api_key))
+    if "google" in changed:
+        prev = registry.get_registered(PipelineStage.TRANSLATE, "google-translate")
+        if prev is not None and prev.is_loaded:
+            await prev.unload()
+        registry.register(GoogleTranslator(api_key=config.google_api_key))
+
+    return {
+        "deepl_api_key": bool(config.deepl_api_key),
+        "google_api_key": bool(config.google_api_key),
+    }
+
+
 @config_router.post("/config/models/{model_id}/download/cancel")
 async def cancel_model_download(
     model_id: str,
+    request: Request,
     registry: ModelRegistry = Depends(get_model_registry),
 ):
-    """Request cancellation of an in-progress download.
+    """Request cancellation of a queued or in-progress download.
 
-    The cancel takes effect at the next chunk boundary (within a few
-    hundred ms). Partial bytes on disk are preserved so the next
-    download for this model will resume rather than restart.
+    For DOWNLOADING entries: cancel takes effect at the next chunk
+    boundary (within a few seconds). Partial bytes on disk are preserved
+    so the next download resumes rather than restarts.
+    For QUEUED entries: cancellation is immediate.
     """
     try:
-        cancelled = registry.cancel(model_id)
+        registry.get(model_id)
     except KeyError:
         raise HTTPException(status_code=404, detail=f"Model '{model_id}' not found")
-    if not cancelled:
+    mgr = request.app.state.download_manager
+    if not mgr.cancel(model_id):
         raise HTTPException(
             status_code=409,
             detail=f"Model '{model_id}' is not currently downloading",

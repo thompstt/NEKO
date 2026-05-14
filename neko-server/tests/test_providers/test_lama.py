@@ -13,5 +13,5 @@ class TestLaMaProviderMetadata:
         assert LaMaProvider.resource_type == ResourceType.GPU
 
     def test_not_loaded_initially(self):
-        provider = LaMaProvider(model_manager=None)
+        provider = LaMaProvider(downloads=None)
         assert not provider.is_loaded

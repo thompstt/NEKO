@@ -27,22 +27,27 @@ class TestMetadata:
         assert "mmproj" in PaddleOCRVLProvider.HF_FILE_MMPROJ.lower()
 
     def test_not_loaded_initially(self):
-        p = PaddleOCRVLProvider(model_manager=None)
+        p = PaddleOCRVLProvider(downloads=None)
         assert not p.is_loaded
 
 
-class FakeModelManager:
-    """ModelManager double that records ensure_model calls and returns canned paths."""
+class FakeDownloadManager:
+    """DownloadManager double that records ensure calls and returns canned paths."""
 
     def __init__(self):
         self.calls: list[tuple[str, str]] = []
         self.paths: dict[tuple[str, str], str] = {}
 
-    async def ensure_model(self, repo, filename, progress=None):
+    async def ensure(self, repo, filename):
         self.calls.append((repo, filename))
-        if progress is not None:
-            progress(1.0, f"fake fetched {filename}")
         return self.paths.get((repo, filename), f"/fake/{filename}")
+
+
+class _FakeStdout:
+    """Async stdout stub that returns EOF on first readline()."""
+
+    async def readline(self) -> bytes:
+        return b""
 
 
 class FakeProcess:
@@ -52,7 +57,7 @@ class FakeProcess:
         self.returncode: int | None = None
         self.terminated = False
         self.killed = False
-        self.stdout = None
+        self.stdout = _FakeStdout()
         self.stderr = None
 
     def terminate(self):
@@ -140,16 +145,16 @@ def patched_subprocess(monkeypatch):
 class TestLoad:
     @pytest.mark.asyncio
     async def test_load_requests_both_files(self, patched_subprocess):
-        mm = FakeModelManager()
-        p = PaddleOCRVLProvider(model_manager=mm)
+        mm = FakeDownloadManager()
+        p = PaddleOCRVLProvider(downloads=mm)
         await p.load()
         assert (p.HF_REPO_MODEL, p.HF_FILE_MODEL) in mm.calls
         assert (p.HF_REPO_MODEL, p.HF_FILE_MMPROJ) in mm.calls
 
     @pytest.mark.asyncio
     async def test_load_spawns_subprocess_with_correct_argv(self, patched_subprocess):
-        mm = FakeModelManager()
-        p = PaddleOCRVLProvider(model_manager=mm)
+        mm = FakeDownloadManager()
+        p = PaddleOCRVLProvider(downloads=mm)
         await p.load()
         assert len(patched_subprocess) == 1
         argv = patched_subprocess[0]
@@ -162,8 +167,8 @@ class TestLoad:
 
     @pytest.mark.asyncio
     async def test_load_constructs_http_client(self, patched_subprocess):
-        mm = FakeModelManager()
-        p = PaddleOCRVLProvider(model_manager=mm)
+        mm = FakeDownloadManager()
+        p = PaddleOCRVLProvider(downloads=mm)
         await p.load()
         assert FakeAsyncClient.last_instance is not None
         base = FakeAsyncClient.last_instance.init_kwargs.get("base_url")
@@ -171,14 +176,14 @@ class TestLoad:
 
     @pytest.mark.asyncio
     async def test_load_sets_is_loaded(self, patched_subprocess):
-        p = PaddleOCRVLProvider(model_manager=FakeModelManager())
+        p = PaddleOCRVLProvider(downloads=FakeDownloadManager())
         assert not p.is_loaded
         await p.load()
         assert p.is_loaded
 
     @pytest.mark.asyncio
     async def test_load_invokes_progress_callback(self, patched_subprocess):
-        p = PaddleOCRVLProvider(model_manager=FakeModelManager())
+        p = PaddleOCRVLProvider(downloads=FakeDownloadManager())
         events: list[tuple[float, str]] = []
         await p.load(lambda frac, msg: events.append((frac, msg)))
         assert events  # at least one progress event
@@ -186,7 +191,7 @@ class TestLoad:
 
     @pytest.mark.asyncio
     async def test_unload_terminates_subprocess(self, patched_subprocess):
-        p = PaddleOCRVLProvider(model_manager=FakeModelManager())
+        p = PaddleOCRVLProvider(downloads=FakeDownloadManager())
         await p.load()
         proc = p._proc
         client = p._client
@@ -207,19 +212,19 @@ def _region(rt=RegionType.BUBBLE, bt=BlockType.TEXT, bbox=(10, 10, 100, 100)):
 
 class TestShouldOcr:
     def test_bubble_text_ocrs(self):
-        p = PaddleOCRVLProvider(model_manager=None)
+        p = PaddleOCRVLProvider(downloads=None)
         assert p._should_ocr(_region(RegionType.BUBBLE, BlockType.TEXT))
 
     def test_caption_text_ocrs(self):
-        p = PaddleOCRVLProvider(model_manager=None)
+        p = PaddleOCRVLProvider(downloads=None)
         assert p._should_ocr(_region(RegionType.CAPTION, BlockType.TEXT))
 
     def test_sfx_text_skipped(self):
-        p = PaddleOCRVLProvider(model_manager=None)
+        p = PaddleOCRVLProvider(downloads=None)
         assert not p._should_ocr(_region(RegionType.SFX, BlockType.TEXT))
 
     def test_picture_block_skipped(self):
-        p = PaddleOCRVLProvider(model_manager=None)
+        p = PaddleOCRVLProvider(downloads=None)
         assert not p._should_ocr(_region(RegionType.BUBBLE, BlockType.PICTURE))
 
 
@@ -228,21 +233,21 @@ class TestCropWithPadding:
         return Image.new("RGB", (w, h), "white")
 
     def test_pads_inside_image(self):
-        p = PaddleOCRVLProvider(model_manager=None)
+        p = PaddleOCRVLProvider(downloads=None)
         region = _region(bbox=(50, 50, 100, 100))
         crop = p._crop_with_padding(self._img(), region, 200, 200)
         # 50x50 region + 4px pad on each side = 58x58
         assert crop.size == (58, 58)
 
     def test_clamps_at_top_left(self):
-        p = PaddleOCRVLProvider(model_manager=None)
+        p = PaddleOCRVLProvider(downloads=None)
         region = _region(bbox=(0, 0, 30, 30))
         crop = p._crop_with_padding(self._img(), region, 200, 200)
         # Cannot pad past 0; pads right/bottom only
         assert crop.size == (34, 34)
 
     def test_clamps_at_bottom_right(self):
-        p = PaddleOCRVLProvider(model_manager=None)
+        p = PaddleOCRVLProvider(downloads=None)
         region = _region(bbox=(180, 180, 200, 200))
         crop = p._crop_with_padding(self._img(), region, 200, 200)
         # Cannot pad past edges; pads top/left only
@@ -280,7 +285,7 @@ class TestMeanTokenProb:
 
 class TestInferOne:
     def _provider_with_fake_client(self, response: dict) -> PaddleOCRVLProvider:
-        p = PaddleOCRVLProvider(model_manager=None)
+        p = PaddleOCRVLProvider(downloads=None)
         client = FakeAsyncClient()
         client.response_payload = response
         p._client = client
@@ -373,7 +378,7 @@ class _SequencedClient(FakeAsyncClient):
 class TestRecognize:
     @pytest.mark.asyncio
     async def test_alignment_length_matches_input(self):
-        p = PaddleOCRVLProvider(model_manager=None)
+        p = PaddleOCRVLProvider(downloads=None)
         client = FakeAsyncClient()
         client.response_payload = {"choices": [{"message": {"content": "x"}, "logprobs": None}]}
         p._client = client
@@ -387,7 +392,7 @@ class TestRecognize:
 
     @pytest.mark.asyncio
     async def test_mixed_types_skip_sfx_and_pictures(self):
-        p = PaddleOCRVLProvider(model_manager=None)
+        p = PaddleOCRVLProvider(downloads=None)
         client = FakeAsyncClient()
         client.response_payload = {"choices": [{"message": {"content": "x"}, "logprobs": None}]}
         p._client = client
@@ -408,7 +413,7 @@ class TestRecognize:
 
     @pytest.mark.asyncio
     async def test_degenerate_crop_skipped(self):
-        p = PaddleOCRVLProvider(model_manager=None)
+        p = PaddleOCRVLProvider(downloads=None)
         client = FakeAsyncClient()
         client.response_payload = {"choices": [{"message": {"content": "x"}, "logprobs": None}]}
         p._client = client
@@ -420,7 +425,7 @@ class TestRecognize:
 
     @pytest.mark.asyncio
     async def test_per_region_exception_isolated(self, caplog):
-        p = PaddleOCRVLProvider(model_manager=None)
+        p = PaddleOCRVLProvider(downloads=None)
         seq_client = _SequencedClient([
             {"choices": [{"message": {"content": "first"}, "logprobs": None}]},
             RuntimeError("boom"),

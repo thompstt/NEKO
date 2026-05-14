@@ -21,7 +21,9 @@ from neko.api.config import config_router
 from neko.api.events import events_router
 from neko.runtime.config import ServerConfig
 from neko.runtime.event_bus import EventBus
-from neko.runtime.model_manager import ModelManager
+from neko.runtime.model_registry import ModelRegistry
+from neko.runtime.download_manager import DownloadManager
+from neko.runtime import hf_resolver, ranged_transfer
 from neko.runtime.registry import ProviderRegistry
 from neko.pipeline.session import SessionManager
 from neko.pipeline.scheduler import PipelineScheduler
@@ -67,7 +69,6 @@ def create_app(config_path=None, env_file=None) -> FastAPI:
 
         # Create runtime components
         event_bus = EventBus()
-        model_manager = ModelManager(Path(config.model_cache_dir).expanduser())
         registry = ProviderRegistry(event_bus)
         sessions = SessionManager(Path(config.sessions_dir).expanduser())
         sessions.hydrate()
@@ -79,40 +80,21 @@ def create_app(config_path=None, env_file=None) -> FastAPI:
             network=config.network_concurrency,
         )
 
-        # Register all providers (not loaded, just registered)
+        # Provider imports
         from neko.providers.detection.rtdetr_detector import RTDETRDetector
         from neko.providers.detection.google_vision import GoogleVisionDetector
         from neko.providers.detection.ctd_segmenter import CTDSegmenter
         from neko.providers.detection.font_detector import FontDetector
         from neko.providers.ocr.paddle_ocr_vl import PaddleOCRVLProvider
+        from neko.providers.ocr.manga_ocr import MangaOcrProvider
         from neko.providers.inpainting.lama import LaMaProvider
+        from neko.providers.inpainting.aot import AOTProvider
         from neko.providers.inpainting.stability import StabilityInpainter
         from neko.providers.translation.deepl import DeepLTranslator
+        from neko.providers.translation.google_translate import GoogleTranslator
         from neko.providers.rendering.neko_renderer import NekoRenderer
 
-        registry.register(RTDETRDetector(model_manager))
-        registry.register(CTDSegmenter(model_manager))
-        registry.register(FontDetector(model_manager))
-        registry.register(GoogleVisionDetector())
-        registry.register(PaddleOCRVLProvider(model_manager))
-        registry.register(LaMaProvider(model_manager))
-        registry.register(StabilityInpainter())
-        registry.register(DeepLTranslator())
-        registry.register(NekoRenderer())
-
-        for stage, name in config.active_providers.items():
-            try:
-                await registry.set_active(stage, name)
-            except KeyError:
-                log.warning(
-                    "Configured provider '%s' for stage '%s' is not registered; "
-                    "stage will have no active provider until reconfigured.",
-                    name, stage.value,
-                )
-
-        # Model registry
-        from neko.runtime.model_registry import ModelRegistry
-
+        # Model registry: builtin entries that the UI can offer for download
         model_registry = ModelRegistry(cache_dir=Path(config.model_cache_dir).expanduser())
         model_registry.add(
             repo_id="ogkalu/comic-text-and-bubble-detector",
@@ -132,6 +114,18 @@ def create_app(config_path=None, env_file=None) -> FastAPI:
             stage="detect",
             builtin=True,
         )
+        model_registry.add(
+            repo_id=LaMaProvider.HF_REPO,
+            filename=LaMaProvider.HF_FILE,
+            stage="inpaint",
+            builtin=True,
+        )
+        model_registry.add(
+            repo_id=AOTProvider.HF_REPO,
+            filename=AOTProvider.HF_FILE,
+            stage="inpaint",
+            builtin=True,
+        )
         # PaddleOCR-VL is a bundle: main LM GGUF + mmproj sidecar (vision
         # encoder + projector). Neither file is usable alone, so register
         # them as a single entry — clicking Download in Settings fetches
@@ -143,17 +137,82 @@ def create_app(config_path=None, env_file=None) -> FastAPI:
             builtin=True,
             extra_files=[PaddleOCRVLProvider.HF_FILE_MMPROJ],
         )
+        # manga-ocr is a bundle too: encoder + decoder ONNX + processor / gen
+        # configs from the onnx-community repo, plus tokenizer files from the
+        # kha-white repo. Register as two entries (one per repo) since
+        # ModelRegistry.add() takes a single repo_id; both must be present
+        # for the provider to load.
+        model_registry.add(
+            repo_id=MangaOcrProvider.HF_REPO_ONNX,
+            filename=MangaOcrProvider.HF_FILE_ENCODER,
+            stage="ocr",
+            builtin=True,
+            extra_files=[
+                MangaOcrProvider.HF_FILE_DECODER,
+                MangaOcrProvider.HF_FILE_PROCESSOR,
+                MangaOcrProvider.HF_FILE_GEN_CONFIG,
+                MangaOcrProvider.HF_FILE_ONNX_CONFIG,
+            ],
+        )
+        model_registry.add(
+            repo_id=MangaOcrProvider.HF_REPO_TOKENIZER,
+            filename=MangaOcrProvider.HF_FILE_VOCAB,
+            stage="ocr",
+            builtin=True,
+            extra_files=[
+                MangaOcrProvider.HF_FILE_TOKENIZER_CFG,
+                MangaOcrProvider.HF_FILE_SPECIAL_TOKENS,
+            ],
+        )
+
+        # Download manager — handles HuggingFace downloads with parallel
+        # ranged transfers, resume across restarts, and an SSE-driven UI.
+        download_manager = DownloadManager(
+            cache_dir=Path(config.model_cache_dir).expanduser(),
+            event_bus=event_bus,
+            registry=model_registry,
+            resolver=hf_resolver,
+            transfer=ranged_transfer.fetch,
+        )
+        await download_manager.start()
+
+        # Register all providers (not loaded, just registered)
+        registry.register(RTDETRDetector(downloads=download_manager))
+        registry.register(CTDSegmenter(downloads=download_manager))
+        registry.register(FontDetector(downloads=download_manager))
+        registry.register(GoogleVisionDetector())
+        registry.register(PaddleOCRVLProvider(downloads=download_manager))
+        registry.register(MangaOcrProvider(downloads=download_manager))
+        registry.register(LaMaProvider(downloads=download_manager))
+        registry.register(AOTProvider(downloads=download_manager))
+        registry.register(StabilityInpainter())
+        registry.register(DeepLTranslator(api_key=config.deepl_api_key))
+        registry.register(GoogleTranslator(api_key=config.google_api_key))
+        registry.register(NekoRenderer(font_path=config.font_path))
+
+        for stage, name in config.active_providers.items():
+            try:
+                await registry.set_active(stage, name)
+            except KeyError:
+                log.warning(
+                    "Configured provider '%s' for stage '%s' is not registered; "
+                    "stage will have no active provider until reconfigured.",
+                    name, stage.value,
+                )
 
         # Attach to app.state
         app.state.config = config
         app.state.event_bus = event_bus
-        app.state.model_manager = model_manager
         app.state.registry = registry
         app.state.sessions = sessions
         app.state.scheduler = scheduler
         app.state.model_registry = model_registry
+        app.state.download_manager = download_manager
 
-        yield
+        try:
+            yield
+        finally:
+            await download_manager.shutdown()
 
     app = FastAPI(title="NEKO Server", version="0.1.0", lifespan=lifespan)
 
@@ -187,9 +246,3 @@ def create_app(config_path=None, env_file=None) -> FastAPI:
         app.mount("/", StaticFiles(directory=str(_static), html=True))
 
     return app
-
-
-if __name__ == "__main__":
-    import uvicorn
-    app = create_app()
-    uvicorn.run(app, host="0.0.0.0", port=8080)

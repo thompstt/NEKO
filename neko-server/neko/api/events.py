@@ -1,7 +1,6 @@
 """SSE events router — global and per-page event streams."""
 from __future__ import annotations
 
-import asyncio
 import json
 
 from fastapi import APIRouter, Depends
@@ -14,16 +13,18 @@ events_router = APIRouter(tags=["events"])
 
 
 async def _event_generator(event_bus: EventBus, channel: str | None = None):
-    """Async generator that yields SSE-formatted events from the bus."""
+    """Async generator that yields SSE-formatted events from the bus.
+
+    Idle keepalive on the wire is handled by sse-starlette's built-in
+    15s ``_ping`` task (see ``EventSourceResponse``). Disconnect cleanup is
+    driven by the framework's task-group cancellation, which raises
+    ``CancelledError`` here and runs the ``finally`` below.
+    """
     queue = event_bus.subscribe(channel)
     try:
         while True:
-            try:
-                event = await asyncio.wait_for(queue.get(), timeout=30.0)
-                yield {"data": json.dumps(event)}
-            except asyncio.TimeoutError:
-                # Send a keepalive comment to prevent connection timeout
-                yield {"comment": "keepalive"}
+            event = await queue.get()
+            yield {"data": json.dumps(event)}
     finally:
         event_bus.unsubscribe(queue, channel)
 

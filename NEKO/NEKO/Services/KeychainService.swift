@@ -7,6 +7,8 @@ final class KeychainService {
     enum Key: String {
         case serverURL = "server-url"
         case serverAuthToken = "server-auth-token"
+        case deeplApiKey = "deepl-api-key"
+        case googleApiKey = "google-api-key"
     }
 
     func save(key: Key, value: String) throws {

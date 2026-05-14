@@ -6,6 +6,7 @@ struct MainWorkspaceView: View {
     let libraryViewModel: LibraryViewModel
     let router: AppRouter
 
+    @Environment(EventStream.self) private var eventStream
     @State private var viewModel: WorkspaceViewModel
 
     init(
@@ -21,7 +22,6 @@ struct MainWorkspaceView: View {
 
         let connection = ServerConnection()
         let client = NEKOClient(connection: connection)
-        let eventStream = EventStream(connection: connection)
 
         let chapterDir = libraryStore.chapterURL(seriesId: handle.seriesId, chapterId: handle.chapterId)
         let workspaceStore = try? WorkspaceStore(rootURL: chapterDir)
@@ -29,7 +29,6 @@ struct MainWorkspaceView: View {
 
         _viewModel = State(initialValue: WorkspaceViewModel(
             client: client,
-            eventStream: eventStream,
             store: workspaceStore,
             libraryStore: libraryStore,
             chapter: chapter
@@ -54,7 +53,7 @@ struct MainWorkspaceView: View {
             }
         }
         .frame(minWidth: 800, minHeight: 600)
-        .onAppear { viewModel.start() }
+        .onAppear { viewModel.start(eventStream: eventStream) }
         .onDisappear { viewModel.stop() }
     }
 
