@@ -47,7 +47,7 @@ NEKO/
 neko-server/
   neko/                       — Python package (server source)
   tests/                      — pytest suite (19 test files)
-  scripts/setup_llama_cpp.py  — platform-aware llama-cpp-python installer
+  scripts/setup_llama_cpp.py  — platform-aware llama.cpp binary installer
   pyproject.toml              — project + dev deps
   requirements.txt            — pip-installable mirror
   neko-config.toml            — preferences (active providers, dirs, concurrency)
@@ -265,7 +265,7 @@ Clients poll the same endpoint; the dedup logic in `ProviderRegistry` ensures on
 
 ### 3.8 Setup tooling
 
-`scripts/setup_llama_cpp.py` detects host OS / CPU arch / GPU vendor and prints the right `pip install llama-cpp-python` invocation. The PyPI default does not build with Metal/CUDA/Vulkan unless the right `CMAKE_ARGS` or pre-built wheel index is used. The install matrix is documented in `neko-server/README.md`.
+`scripts/setup_llama_cpp.py` detects host OS / CPU arch / GPU vendor and prints the install command for the native `llama.cpp` `llama-server` binary (Homebrew bottle on macOS, GitHub release archives on Linux/Windows). The Python wrapper `llama-cpp-python` is **not** used: its server has no chat handler for PaddleOCR-VL's Ernie-4.5-VL architecture and silently drops image inputs. The install matrix is documented in `neko-server/README.md`.
 
 ---
 
@@ -422,9 +422,11 @@ All writes are atomic. `manifest.json` lists completed stages — `hydrate()` re
 - **Input:** image + `regions` from DETECT
 - **Output:** `list[RecognizedText { region, text, confidence }]`
 - **Deps:** DETECT
-- **Primary:** `paddleocr-vl` (GPU). Spawns `python -m llama_cpp.server` subprocess with PaddleOCR-VL-1.5 GGUF + mmproj sidecar. Serializes regions through `/v1/chat/completions` with the `OCR:` prompt. Confidence = mean per-token probability from logprobs.
+- **Primary:** `manga-ocr` (CPU). In-process via `optimum.onnxruntime.ORTModelForVision2Seq` against the community ONNX export at `onnx-community/manga-ocr-base-ONNX` (encoder + decoder), tokenizer from `kha-white/manga-ocr-base`. Beam search (`num_beams=4`) baked into the model's `generation_config.json`. Specialized for Japanese manga bubble text, ~110M params, ~0.3 s per region on Intel Mac CPU. Confidence is 1.0 when text is produced and 0.0 otherwise (the model doesn't expose per-token logprobs).
+- **Alternative:** `paddleocr-vl` (GPU). Spawns a native `llama-server` subprocess (from `llama.cpp`) with PaddleOCR-VL-1.5 GGUF + mmproj sidecar; routes images through llama.cpp's mtmd multimodal layer. General-purpose document VLM — handles layout, formulas, tables, multi-language — but ~50× slower than manga-ocr on CPU. Pick this when the input isn't pure Japanese manga or layout extraction matters. Confidence = mean per-token probability from logprobs.
+- **Switch via:** `[active_providers].ocr` in `neko-config.toml`.
 - **Filters:** only `BlockType.TEXT` regions in `{BUBBLE, CAPTION}` are OCR'd; SFX is deferred to manual editing.
-- **Status:** ✅ implemented; CPU fallback on Intel Macs (bf16 Metal kernels missing on AMD GPUs).
+- **Status:** ✅ implemented; both providers; manga-ocr is the default.
 
 #### 5.6.3 TRANSLATE
 - **Input:** `recognized_texts`
@@ -520,15 +522,15 @@ Three discrete work items, each its own brainstorm → spec → plan cycle.
 | Apple Silicon (M1+) | Metal, all layers offloaded | Recommended; full pipeline speed |
 | Intel Mac + AMD GPU | CPU fallback | Functional but slow; bf16 Metal kernels not supported on AMD |
 | Intel Mac, CPU only | CPU | Same as above |
-| Linux + NVIDIA | CUDA | Requires GPU build of llama-cpp-python |
-| Linux + AMD/Intel | Vulkan (optional) | Requires Vulkan SDK |
-| Windows + NVIDIA | CUDA | Pre-built wheel via abetlen's index |
+| Linux + NVIDIA | CUDA | CUDA prebuilt from llama.cpp releases, or `cmake -DGGML_CUDA=ON` source build |
+| Linux + AMD/Intel | Vulkan (optional) | Vulkan prebuilt from llama.cpp releases; requires Vulkan SDK |
+| Windows + NVIDIA | CUDA | CUDA prebuilt zip from llama.cpp releases |
 
 ### 9.2 Known limitations
 
 - **OCR throughput on CPU** is slow: ~10–30 s per region on Intel Mac. A page with ~18 regions takes several minutes.
 - **End-to-end run-all is currently impossible** until TRANSLATE and RENDER are implemented.
-- **No retry policy on subprocess crash** — if `llama_cpp.server` dies mid-inference, subsequent OCR calls return per-region connection errors until the provider is reloaded.
+- **No retry policy on subprocess crash** — if `llama-server` dies mid-inference, subsequent OCR calls return per-region connection errors until the provider is reloaded.
 - **Manual stage re-runs after region edits** are not yet exposed in the UI (the API supports `PATCH /pages/{id}/regions` followed by re-running downstream stages).
 
 ### 9.3 Storage layout

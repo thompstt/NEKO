@@ -85,6 +85,7 @@ def create_app(config_path=None, env_file=None) -> FastAPI:
         from neko.providers.detection.ctd_segmenter import CTDSegmenter
         from neko.providers.detection.font_detector import FontDetector
         from neko.providers.ocr.paddle_ocr_vl import PaddleOCRVLProvider
+        from neko.providers.ocr.manga_ocr import MangaOcrProvider
         from neko.providers.inpainting.lama import LaMaProvider
         from neko.providers.inpainting.aot import AOTProvider
         from neko.providers.inpainting.stability import StabilityInpainter
@@ -135,6 +136,33 @@ def create_app(config_path=None, env_file=None) -> FastAPI:
             builtin=True,
             extra_files=[PaddleOCRVLProvider.HF_FILE_MMPROJ],
         )
+        # manga-ocr is a bundle too: encoder + decoder ONNX + processor / gen
+        # configs from the onnx-community repo, plus tokenizer files from the
+        # kha-white repo. Register as two entries (one per repo) since
+        # ModelRegistry.add() takes a single repo_id; both must be present
+        # for the provider to load.
+        model_registry.add(
+            repo_id=MangaOcrProvider.HF_REPO_ONNX,
+            filename=MangaOcrProvider.HF_FILE_ENCODER,
+            stage="ocr",
+            builtin=True,
+            extra_files=[
+                MangaOcrProvider.HF_FILE_DECODER,
+                MangaOcrProvider.HF_FILE_PROCESSOR,
+                MangaOcrProvider.HF_FILE_GEN_CONFIG,
+                MangaOcrProvider.HF_FILE_ONNX_CONFIG,
+            ],
+        )
+        model_registry.add(
+            repo_id=MangaOcrProvider.HF_REPO_TOKENIZER,
+            filename=MangaOcrProvider.HF_FILE_VOCAB,
+            stage="ocr",
+            builtin=True,
+            extra_files=[
+                MangaOcrProvider.HF_FILE_TOKENIZER_CFG,
+                MangaOcrProvider.HF_FILE_SPECIAL_TOKENS,
+            ],
+        )
 
         # Download manager — handles HuggingFace downloads with parallel
         # ranged transfers, resume across restarts, and an SSE-driven UI.
@@ -153,6 +181,7 @@ def create_app(config_path=None, env_file=None) -> FastAPI:
         registry.register(FontDetector(downloads=download_manager))
         registry.register(GoogleVisionDetector())
         registry.register(PaddleOCRVLProvider(downloads=download_manager))
+        registry.register(MangaOcrProvider(downloads=download_manager))
         registry.register(LaMaProvider(downloads=download_manager))
         registry.register(AOTProvider(downloads=download_manager))
         registry.register(StabilityInpainter())
