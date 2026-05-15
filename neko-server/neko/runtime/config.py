@@ -56,11 +56,7 @@ class ServerConfig(BaseSettings):
     gpu_concurrency: int = 1
     cpu_concurrency: int = 4
     network_concurrency: int = 8
-    preload_stages: list[PipelineStage] = [
-        PipelineStage.DETECT,
-        PipelineStage.OCR,
-        PipelineStage.INPAINT,
-    ]
+    preload_stages: list[PipelineStage] = []
     ocr_region_types: list[str] = ["caption"]
     inpaint_region_types: list[str] = ["caption"]
 
