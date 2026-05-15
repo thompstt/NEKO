@@ -27,7 +27,7 @@ from neko.runtime.model_registry import ModelRegistry
 from neko.runtime.download_manager import DownloadManager
 from neko.runtime import hf_resolver, ranged_transfer
 from neko.runtime.registry import ProviderRegistry
-from neko.runtime.device import torch_device, onnx_providers
+from neko.runtime.device import torch_device, onnx_providers, coreml_options, quiet_ort_logging
 from neko.pipeline.session import SessionManager
 from neko.pipeline.scheduler import PipelineScheduler
 
@@ -183,12 +183,19 @@ def create_app(config_path=None, env_file=None) -> FastAPI:
 
         # Auto-detect hardware
         device = torch_device()
-        ort_providers = onnx_providers()
+        quiet_ort_logging()
+        ort_providers_cpu = onnx_providers()
+        ort_providers_ctd = onnx_providers(want_coreml=True)
+        ctd_provider_options = coreml_options("ctd")
 
         # Register all providers (not loaded, just registered)
-        registry.register(RTDETRDetector(downloads=download_manager, onnx_providers=ort_providers))
-        registry.register(CTDSegmenter(downloads=download_manager, onnx_providers=ort_providers))
-        registry.register(FontDetector(downloads=download_manager, onnx_providers=ort_providers))
+        registry.register(RTDETRDetector(downloads=download_manager, onnx_providers=ort_providers_cpu))
+        registry.register(CTDSegmenter(
+            downloads=download_manager,
+            onnx_providers=ort_providers_ctd,
+            provider_options=ctd_provider_options,
+        ))
+        registry.register(FontDetector(downloads=download_manager, onnx_providers=ort_providers_cpu))
         registry.register(GoogleVisionDetector())
         registry.register(PaddleOCRVLProvider(downloads=download_manager))
         registry.register(MangaOcrProvider(downloads=download_manager, onnx_providers=ort_providers))
