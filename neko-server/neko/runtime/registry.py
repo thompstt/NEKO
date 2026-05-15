@@ -16,6 +16,17 @@ log = logging.getLogger(__name__)
 
 ProgressCallback = Callable[[float, str], None]
 
+# Per (stage, role) ordered fallback lists. The active provider for the
+# (stage, role) pair is tried first; everything else in this list is tried
+# in order. Roles with a single occupant (segmenter, font_detector, render)
+# are intentionally absent — there is nothing to fall back to.
+FALLBACK_ORDER: dict[tuple[PipelineStage, str], list[str]] = {
+    (PipelineStage.DETECT, "primary"): ["rtdetr-comic", "google-vision"],
+    (PipelineStage.OCR, "primary"): ["paddleocr-vl", "manga-ocr"],
+    (PipelineStage.TRANSLATE, "primary"): ["deepl", "google-translate"],
+    (PipelineStage.INPAINT, "primary"): ["aot", "lama", "stability"],
+}
+
 
 def _throttled_progress(
     stage_value: str,
@@ -206,6 +217,52 @@ class ProviderRegistry:
                 raise
 
         asyncio.create_task(_load_with_error_event())
+
+    def iter_role_chain(self, stage: PipelineStage, role: str):
+        """Yield candidate providers for (stage, role) in fallback order.
+
+        Order is: the currently-active provider (if it matches *role*),
+        then every provider listed in FALLBACK_ORDER for this (stage, role)
+        that is registered and has the matching role, skipping the active
+        one to avoid double-yielding. Roles with a single occupant yield
+        just the active provider (if registered).
+
+        Yields BaseProvider instances. Caller is responsible for
+        eligibility filtering (e.g. API providers without credentials).
+        """
+        providers_for_stage = self._providers.get(stage, {})
+        active_name = self._active.get(stage)
+
+        seen: set[str] = set()
+        if active_name and active_name in providers_for_stage:
+            active = providers_for_stage[active_name]
+            if getattr(active, "role", "primary") == role:
+                seen.add(active_name)
+                yield active
+
+        fallback_names = FALLBACK_ORDER.get((stage, role))
+        if fallback_names is not None:
+            for name in fallback_names:
+                if name in seen:
+                    continue
+                provider = providers_for_stage.get(name)
+                if provider is None:
+                    continue
+                if getattr(provider, "role", "primary") != role:
+                    continue
+                seen.add(name)
+                yield provider
+        else:
+            # Role not in FALLBACK_ORDER (e.g. segmenter, font_detector) —
+            # yield all registered providers with this role that weren't
+            # already yielded via the active path.
+            for name, provider in providers_for_stage.items():
+                if name in seen:
+                    continue
+                if getattr(provider, "role", "primary") != role:
+                    continue
+                seen.add(name)
+                yield provider
 
     # ------------------------------------------------------------------
     # Introspection

@@ -262,3 +262,87 @@ def test_get_auxiliaries_excludes_primary(registry, mock_detector, mock_segmente
 def test_get_auxiliaries_wrong_stage_empty(registry, mock_segmenter):
     registry.register(mock_segmenter)
     assert registry.get_auxiliaries(PipelineStage.OCR) == []
+
+
+# ---------------------------------------------------------------------------
+# iter_role_chain
+# ---------------------------------------------------------------------------
+
+from neko.providers.base import (
+    DetectorProvider, OCRProvider, TranslatorProvider, InpainterProvider,
+    SegmenterProvider, FontDetectorProvider, RendererProvider,
+)
+
+
+def _make_named_provider(base_cls, name, stage, role="primary",
+                          resource_type=None):
+    from neko.core.enums import ResourceType
+    rt = resource_type or ResourceType.CPU
+
+    class _P(base_cls):
+        def __init__(self):
+            self._loaded = False
+        async def load(self, progress_callback=None): self._loaded = True
+        async def unload(self): self._loaded = False
+        @property
+        def is_loaded(self): return self._loaded
+        async def detect(self, image): return None
+        async def recognize(self, image, regions): return []
+        async def translate(self, texts): return []
+        async def inpaint(self, image, regions, mask_data=None): return image
+        async def segment(self, image): return None
+        async def detect_fonts(self, image, regions): return []
+        async def render(self, image, translations): return image
+
+    p = _P()
+    p.name = name
+    p.stage = stage
+    p.role = role
+    p.resource_type = rt
+    return p
+
+
+class TestIterRoleChain:
+    def test_active_first_then_other_primaries_in_fallback_order(self, registry):
+        rtdetr = _make_named_provider(DetectorProvider, "rtdetr-comic", PipelineStage.DETECT)
+        gv = _make_named_provider(DetectorProvider, "google-vision", PipelineStage.DETECT)
+        registry.register(rtdetr)
+        registry.register(gv)
+        registry._active[PipelineStage.DETECT] = "google-vision"
+
+        chain = list(registry.iter_role_chain(PipelineStage.DETECT, "primary"))
+        names = [p.name for p in chain]
+        assert names == ["google-vision", "rtdetr-comic"]
+
+    def test_inpaint_default_order_is_aot_lama_stability(self, registry):
+        aot = _make_named_provider(InpainterProvider, "aot", PipelineStage.INPAINT)
+        lama = _make_named_provider(InpainterProvider, "lama", PipelineStage.INPAINT)
+        stab = _make_named_provider(InpainterProvider, "stability", PipelineStage.INPAINT)
+        registry.register(aot); registry.register(lama); registry.register(stab)
+        # No active set → chain follows the FALLBACK_ORDER list directly.
+        chain = list(registry.iter_role_chain(PipelineStage.INPAINT, "primary"))
+        assert [p.name for p in chain] == ["aot", "lama", "stability"]
+
+    def test_skips_providers_with_wrong_role(self, registry):
+        primary = _make_named_provider(DetectorProvider, "rtdetr-comic", PipelineStage.DETECT)
+        seg = _make_named_provider(SegmenterProvider, "ctd-segmenter",
+                                    PipelineStage.DETECT, role="segmenter")
+        registry.register(primary); registry.register(seg)
+        chain = list(registry.iter_role_chain(PipelineStage.DETECT, "primary"))
+        assert [p.name for p in chain] == ["rtdetr-comic"]
+
+    def test_role_with_no_fallback_yields_active_only(self, registry):
+        seg = _make_named_provider(SegmenterProvider, "ctd-segmenter",
+                                    PipelineStage.DETECT, role="segmenter")
+        registry.register(seg)
+        chain = list(registry.iter_role_chain(PipelineStage.DETECT, "segmenter"))
+        assert [p.name for p in chain] == ["ctd-segmenter"]
+
+    def test_unknown_active_provider_still_yields_fallback_siblings(self, registry):
+        rtdetr = _make_named_provider(DetectorProvider, "rtdetr-comic", PipelineStage.DETECT)
+        gv = _make_named_provider(DetectorProvider, "google-vision", PipelineStage.DETECT)
+        registry.register(rtdetr); registry.register(gv)
+        registry._active[PipelineStage.DETECT] = "nonexistent"
+        chain = list(registry.iter_role_chain(PipelineStage.DETECT, "primary"))
+        # Active is unknown → skipped; remaining items in FALLBACK_ORDER yielded in order.
+        assert [p.name for p in chain] == ["rtdetr-comic", "google-vision"]
