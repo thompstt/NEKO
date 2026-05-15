@@ -1,6 +1,12 @@
 import { fromApi } from "./caseConvert";
 import type { ServerEvent } from "./types";
 
+const DEBUG = localStorage.getItem("neko:debug") === "1";
+
+function debugLog(...args: unknown[]) {
+  if (DEBUG) console.debug("[neko:sse]", ...args);
+}
+
 export class EventStream {
   private controller: AbortController | null = null;
   private reconnectDelay = 1000;
@@ -29,6 +35,7 @@ export class EventStream {
         signal: this.controller.signal,
       });
       if (!res.ok || !res.body) return;
+      debugLog("connected");
       this.onConnected();
       this.reconnectDelay = 1000;
 
@@ -50,6 +57,7 @@ export class EventStream {
             if (json) {
               try {
                 const event = fromApi<ServerEvent>(JSON.parse(json));
+                debugLog("event", event.type, event);
                 this.onEvent(event);
               } catch { /* skip malformed */ }
             }
@@ -59,6 +67,7 @@ export class EventStream {
     } catch (err) {
       if ((err as Error).name === "AbortError") return;
     } finally {
+      debugLog("disconnected");
       this.onDisconnected();
     }
 

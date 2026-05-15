@@ -46,14 +46,18 @@ export default function WorkspaceView() {
 
   const retryStage = useCallback(async (stage: PipelineStage) => {
     if (!pageId) return;
+    console.debug("[neko:pipeline] retrying stage", stage);
     try {
       const result = await stageFns[stage](pageId);
       if (result.loading) {
+        console.debug("[neko:pipeline] still loading", result.model);
         usePipelineStore.getState().setLoadingModel(result.model ?? null);
         return;
       }
+      console.debug("[neko:pipeline] stage complete", stage);
       usePipelineStore.getState().completeStage(stage);
     } catch (err) {
+      console.debug("[neko:pipeline] stage error", stage, err);
       usePipelineStore.getState().setError((err as Error).message);
     }
   }, [pageId]);
@@ -99,10 +103,13 @@ export default function WorkspaceView() {
       }
       if (event.type === "model_loaded") {
         const store = usePipelineStore.getState();
+        console.debug("[neko:pipeline] model_loaded event, runningStage:", store.runningStage);
         store.setLoadingModel(null);
         const pending = store.runningStage;
         if (pending) {
           retryStageRef.current?.(pending);
+        } else {
+          console.debug("[neko:pipeline] model_loaded but no pending stage");
         }
       }
       if (event.type === "model_load_error") {

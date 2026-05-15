@@ -39,6 +39,7 @@ async def _run_stage(
     provider = registry.get(stage)
     if provider is None:
         active_name = registry.get_active_name(stage)
+        log.info("Stage '%s' provider not loaded, returning 202 (model=%s)", stage.value, active_name)
         if active_name is not None:
             registry.start_background_load(stage)
         return JSONResponse(
@@ -47,6 +48,7 @@ async def _run_stage(
         )
 
     try:
+        log.info("Running stage '%s' for page '%s' with provider '%s'", stage.value, page_id, provider.name)
         result = await scheduler.run_stage(page_id, stage)
         await event_bus.publish("stage_completed", {
             "stage": stage.value,

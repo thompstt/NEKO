@@ -1,4 +1,11 @@
 import { fromApi, toApi } from "./caseConvert";
+
+const DEBUG = localStorage.getItem("neko:debug") === "1";
+
+function debugLog(...args: unknown[]) {
+  if (DEBUG) console.debug("[neko:api]", ...args);
+}
+
 import type {
   HealthResponse, PageUploadResponse, PageDetailResponse, PageSaveResponse,
   DetectionResponse, OcrResponse, TranslationResponse, ArtifactResponse,
@@ -24,15 +31,18 @@ function authHeaders(): Record<string, string> {
 }
 
 async function apiFetch<T>(path: string, init?: RequestInit): Promise<T> {
+  debugLog(init?.method ?? "GET", path);
   const res = await fetch(`${getBaseUrl()}/api${path}`, {
     ...init,
     headers: { ...authHeaders(), ...init?.headers },
   });
   if (!res.ok) {
     const body = await res.json().catch(() => ({ detail: res.statusText }));
+    debugLog(init?.method ?? "GET", path, res.status, body.detail);
     throw new ApiError(res.status, body.detail ?? res.statusText);
   }
   const json = await res.json();
+  debugLog(init?.method ?? "GET", path, res.status);
   return fromApi<T>(json);
 }
 
@@ -57,12 +67,14 @@ async function apiFetchRaw(path: string, init?: RequestInit): Promise<Response> 
 }
 
 async function stageRequest<T>(path: string): Promise<StageResult<T>> {
+  debugLog("POST", path);
   const res = await fetch(`${getBaseUrl()}/api${path}`, {
     method: "POST",
     headers: authHeaders(),
   });
   if (res.status === 202) {
     const body = await res.json();
+    debugLog("POST", path, "202 loading", body.model);
     return { loading: true, model: body.model };
   }
   if (!res.ok) {

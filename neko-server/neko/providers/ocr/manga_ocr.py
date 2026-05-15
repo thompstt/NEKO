@@ -49,8 +49,9 @@ class MangaOcrProvider(OCRProvider):
     MIN_CROP_PX = 8
     MAX_LENGTH = 300  # matches the published generation_config.json default
 
-    def __init__(self, downloads: DownloadManager | None) -> None:
+    def __init__(self, downloads: DownloadManager | None, onnx_providers: list[str] | None = None) -> None:
         self._downloads = downloads
+        self._onnx_providers = onnx_providers
         self._model: Any = None
         self._tokenizer: Any = None
         self._processor: Any = None
@@ -81,12 +82,14 @@ class MangaOcrProvider(OCRProvider):
         from transformers import AutoTokenizer, AutoImageProcessor
 
         def _load() -> tuple[Any, Any, Any]:
+            providers = self._onnx_providers or ["CPUExecutionProvider"]
             model = ORTModelForVision2Seq.from_pretrained(
                 self.HF_REPO_ONNX,
                 subfolder="onnx",
                 encoder_file_name="encoder_model.onnx",
                 decoder_file_name="decoder_model.onnx",
                 use_cache=False,
+                providers=providers,
             )
             tokenizer = AutoTokenizer.from_pretrained(self.HF_REPO_TOKENIZER)
             processor = AutoImageProcessor.from_pretrained(self.HF_REPO_ONNX)

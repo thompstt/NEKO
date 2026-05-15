@@ -18,20 +18,21 @@ dependencies = [
     # --- CLI / UI ---
     "rich>=13",
     "tomli-w",
-    # --- ML core (CPU-only by default; see [cuda]/[metal] extras) ---
+    "tomli",
+    # --- ML core ---
     "torch>=2.0",
     "numpy<2",
     "opencv-python-headless",
     "safetensors",
     "Pillow",
     "onnxruntime>=1.17",
-    "optimum[onnxruntime]>=1.24",
+    "optimum[onnxruntime]>=1.24,<2",
     "transformers>=4.37",
-    # --- HuggingFace downloads ---
-    "huggingface-hub>=0.20",
-    # --- Text processing (renderer) ---
+    # --- Text processing (manga-ocr tokenizer) ---
     "fugashi",
     "unidic-lite",
+    # --- HuggingFace downloads ---
+    "huggingface-hub>=0.20",
 ]
 
 [project.optional-dependencies]
@@ -43,21 +44,8 @@ dev = [
 cuda = [
     # GPU-accelerated ONNX inference (replaces CPU onnxruntime)
     "onnxruntime-gpu>=1.17",
-    # llama-cpp-python must be built with CUDA:
-    #   pip install -C cmake.args="-DGGML_CUDA=on" llama-cpp-python[server]
-    #   Or in PowerShell: $env:CMAKE_ARGS="-DGGML_CUDA=on"; pip install llama-cpp-python[server]
-    "llama-cpp-python[server]",
     # NOTE: torch with CUDA must be installed separately:
     #   pip install torch --index-url https://download.pytorch.org/whl/cu121
-]
-cpu = [
-    "llama-cpp-python[server]",
-]
-metal = [
-    # macOS Apple Silicon: onnxruntime with CoreML
-    "onnxruntime-silicon>=1.17",
-    # llama-cpp-python builds with Metal by default on macOS
-    "llama-cpp-python[server]",
 ]
 
 [project.scripts]

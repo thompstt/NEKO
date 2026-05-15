@@ -1,8 +1,11 @@
 """neko CLI entrypoint. See `neko serve --help`."""
 from __future__ import annotations
 
-import argparse
 import os
+# Must be set before torch is imported anywhere
+os.environ.setdefault("PYTORCH_ENABLE_MPS_FALLBACK", "1")
+
+import argparse
 import sys
 import time
 from contextlib import asynccontextmanager
