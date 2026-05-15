@@ -56,7 +56,6 @@ class ServerConfig(BaseSettings):
     gpu_concurrency: int = 1
     cpu_concurrency: int = 4
     network_concurrency: int = 8
-    preload_stages: list[PipelineStage] = []
     ocr_region_types: list[str] = ["caption"]
     inpaint_region_types: list[str] = ["caption"]
 
@@ -121,17 +120,6 @@ class ServerConfig(BaseSettings):
                 pass
         data["active_providers"] = providers
 
-        # Preload stages
-        preload_raw = toml_data.get("preload_stages", [])
-        if preload_raw and "preload_stages" not in data:
-            stages = []
-            for s in preload_raw:
-                try:
-                    stages.append(PipelineStage(s))
-                except ValueError:
-                    pass
-            data["preload_stages"] = stages
-
         return data
 
     def model_post_init(self, __context: Any) -> None:
@@ -158,7 +146,6 @@ class ServerConfig(BaseSettings):
                 "cpu": self.cpu_concurrency,
                 "network": self.network_concurrency,
             },
-            "preload_stages": [s.value for s in self.preload_stages],
         }
         if self.font_path is not None:
             data["font_path"] = self.font_path

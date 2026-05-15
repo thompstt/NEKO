@@ -242,3 +242,34 @@ def test_config_reads_google_api_key_from_env(monkeypatch):
     monkeypatch.setenv("GOOGLE_API_KEY", "gk-abc123")
     cfg = ServerConfig()
     assert cfg.google_api_key == "gk-abc123"
+
+
+class TestPreloadStagesIsIgnored:
+    """Legacy TOML files may carry a `preload_stages` key from the old
+    behavior. The field is removed from ServerConfig; reading the file
+    must not error and must not surface the key on the config object.
+    """
+
+    def test_legacy_preload_stages_in_toml_is_ignored(self, tmp_path):
+        from neko.runtime.config import ServerConfig
+
+        toml_path = tmp_path / "config.toml"
+        toml_path.write_text(
+            'preload_stages = ["detect", "ocr"]\n'
+            'host = "127.0.0.1"\n'
+        )
+
+        config = ServerConfig(config_path=toml_path)
+        assert config.host == "127.0.0.1"
+        assert not hasattr(config, "preload_stages")
+
+    def test_no_preload_stages_in_toml_save_output(self, tmp_path):
+        from neko.runtime.config import ServerConfig
+        toml_path = tmp_path / "config.toml"
+        toml_path.write_text('host = "127.0.0.1"\n')
+        config = ServerConfig(config_path=toml_path)
+        config.save()
+
+        import tomli
+        saved = tomli.loads(toml_path.read_text())
+        assert "preload_stages" not in saved
