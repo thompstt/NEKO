@@ -346,3 +346,18 @@ class TestIterRoleChain:
         chain = list(registry.iter_role_chain(PipelineStage.DETECT, "primary"))
         # Active is unknown → skipped; remaining items in FALLBACK_ORDER yielded in order.
         assert [p.name for p in chain] == ["rtdetr-comic", "google-vision"]
+
+    def test_active_provider_with_non_matching_role_is_skipped(self, registry):
+        # Reproduces the production case: active is the primary detector,
+        # but iter_role_chain is asked for the segmenter role. The active
+        # must be skipped and the iterator must fall through to the
+        # else-branch (no FALLBACK_ORDER entry for segmenter).
+        rtdetr = _make_named_provider(DetectorProvider, "rtdetr-comic", PipelineStage.DETECT)
+        seg = _make_named_provider(SegmenterProvider, "ctd-segmenter",
+                                    PipelineStage.DETECT, role="segmenter")
+        registry.register(rtdetr)
+        registry.register(seg)
+        registry._active[PipelineStage.DETECT] = "rtdetr-comic"
+
+        chain = list(registry.iter_role_chain(PipelineStage.DETECT, "segmenter"))
+        assert [p.name for p in chain] == ["ctd-segmenter"]
