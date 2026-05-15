@@ -199,7 +199,7 @@ def create_app(config_path=None, env_file=None) -> FastAPI:
         registry.register(FontDetector(downloads=download_manager, onnx_providers=ort_providers_cpu))
         registry.register(GoogleVisionDetector())
         registry.register(PaddleOCRVLProvider(downloads=download_manager))
-        registry.register(MangaOcrProvider(downloads=download_manager, onnx_providers=ort_providers))
+        registry.register(MangaOcrProvider(downloads=download_manager, onnx_providers=ort_providers_cpu))
         registry.register(LaMaProvider(downloads=download_manager, device=device))
         registry.register(AOTProvider(downloads=download_manager, device=device))
         registry.register(StabilityInpainter())
