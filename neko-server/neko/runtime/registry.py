@@ -28,6 +28,28 @@ FALLBACK_ORDER: dict[tuple[PipelineStage, str], list[str]] = {
 }
 
 
+def _provider_eligible(provider) -> tuple[bool, str | None]:
+    """Return (eligible, skip_reason) for a fallback candidate.
+
+    Eligibility is intentionally narrow:
+    - Stability inpainter is a stub (`inpaint()` raises NotImplementedError).
+    - DeepL / Google Translate require an api_key.
+
+    Anything else is eligible. Returning (False, reason) means
+    `preload_with_fallback` skips this provider silently — no
+    model_load_error is emitted, since "no credentials" is a config
+    issue, not a load failure worth toasting.
+    """
+    name = getattr(provider, "name", "")
+    if name == "stability":
+        return False, "stability inpainter has no implementation yet"
+    if name == "deepl" and not getattr(provider, "_api_key", None):
+        return False, "DEEPL_API_KEY not configured"
+    if name == "google-translate" and not getattr(provider, "_api_key", None):
+        return False, "GOOGLE_API_KEY not configured"
+    return True, None
+
+
 def _throttled_progress(
     stage_value: str,
     provider_name: str,
@@ -194,6 +216,64 @@ class ProviderRegistry:
             self._loading.pop(load_key, None)
 
         return provider
+
+    async def preload_with_fallback(
+        self, stage: PipelineStage, role: str,
+    ) -> "BaseProvider | None":
+        """Walk the (stage, role) chain and load the first eligible provider.
+
+        On success, sets _active[stage] to the provider that loaded and
+        emits ``model_loaded``. On per-candidate failure emits
+        ``model_load_error``. Ineligible candidates (e.g. API providers
+        without credentials) are skipped silently. Returns the loaded
+        provider or None if every candidate failed or was ineligible.
+        """
+        for provider in self.iter_role_chain(stage, role):
+            eligible, reason = _provider_eligible(provider)
+            if not eligible:
+                log.info(
+                    "preload: skipping provider '%s' for (%s, %s): %s",
+                    provider.name, stage.value, role, reason,
+                )
+                continue
+
+            log.info(
+                "preload: attempting provider '%s' for (%s, %s)...",
+                provider.name, stage.value, role,
+            )
+            try:
+                await provider.load()
+            except Exception as exc:
+                log.warning(
+                    "preload: provider '%s' for (%s, %s) failed: %s",
+                    provider.name, stage.value, role, exc,
+                )
+                await self._event_bus.publish("model_load_error", {
+                    "stage": stage.value,
+                    "provider": provider.name,
+                    "error": f"{type(exc).__name__}: {exc}",
+                })
+                continue
+
+            # Success: swap _active only for primary role (auxiliaries
+            # aren't tracked in _active and have no siblings).
+            if role == "primary":
+                self._active[stage] = provider.name
+            await self._event_bus.publish("model_loaded", {
+                "stage": stage.value,
+                "provider": provider.name,
+            })
+            log.info(
+                "preload: provider '%s' loaded for (%s, %s)",
+                provider.name, stage.value, role,
+            )
+            return provider
+
+        log.error(
+            "preload: no provider could be loaded for (%s, %s)",
+            stage.value, role,
+        )
+        return None
 
     def start_background_load(self, stage: PipelineStage) -> None:
         """Schedule a background load for the active provider of *stage*.

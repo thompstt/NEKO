@@ -361,3 +361,150 @@ class TestIterRoleChain:
 
         chain = list(registry.iter_role_chain(PipelineStage.DETECT, "segmenter"))
         assert [p.name for p in chain] == ["ctd-segmenter"]
+
+
+# ---------------------------------------------------------------------------
+# preload_with_fallback
+# ---------------------------------------------------------------------------
+
+class _CapturingBus:
+    def __init__(self):
+        self.events: list[tuple[str, dict]] = []
+    async def publish(self, event_type, payload):
+        self.events.append((event_type, payload))
+
+
+@pytest.fixture
+def capturing_bus():
+    return _CapturingBus()
+
+
+@pytest.fixture
+def registry_with_bus(capturing_bus):
+    return ProviderRegistry(capturing_bus)
+
+
+class _FailingDetector(DetectorProvider):
+    name = "rtdetr-comic"
+    stage = PipelineStage.DETECT
+    resource_type = None  # set in __init__
+    role = "primary"
+    def __init__(self):
+        from neko.core.enums import ResourceType
+        self.resource_type = ResourceType.GPU
+        self._loaded = False
+    async def load(self, progress_callback=None):
+        raise RuntimeError("model file missing")
+    async def unload(self): self._loaded = False
+    @property
+    def is_loaded(self): return self._loaded
+    async def detect(self, image): return None
+
+
+class TestPreloadWithFallbackSuccessPath:
+    @pytest.mark.asyncio
+    async def test_active_loads_successfully_returns_active(self, registry_with_bus, capturing_bus):
+        rtdetr = _make_named_provider(DetectorProvider, "rtdetr-comic", PipelineStage.DETECT)
+        registry_with_bus.register(rtdetr)
+        registry_with_bus._active[PipelineStage.DETECT] = "rtdetr-comic"
+
+        result = await registry_with_bus.preload_with_fallback(PipelineStage.DETECT, "primary")
+        assert result is rtdetr
+        assert rtdetr.is_loaded
+        # Exactly one model_loaded event, no model_load_error events.
+        types = [e[0] for e in capturing_bus.events]
+        assert "model_loaded" in types
+        assert "model_load_error" not in types
+
+
+class TestPreloadWithFallbackFallsBack:
+    @pytest.mark.asyncio
+    async def test_active_fails_fallback_loads_active_swapped(
+        self, registry_with_bus, capturing_bus
+    ):
+        rtdetr = _FailingDetector()
+        gv = _make_named_provider(DetectorProvider, "google-vision", PipelineStage.DETECT)
+        registry_with_bus.register(rtdetr)
+        registry_with_bus.register(gv)
+        registry_with_bus._active[PipelineStage.DETECT] = "rtdetr-comic"
+
+        result = await registry_with_bus.preload_with_fallback(PipelineStage.DETECT, "primary")
+        assert result is gv
+        # _active swapped to the one that loaded.
+        assert registry_with_bus.get_active_name(PipelineStage.DETECT) == "google-vision"
+        # One error for rtdetr, one success for google-vision.
+        types = [e[0] for e in capturing_bus.events]
+        assert "model_load_error" in types
+        assert "model_loaded" in types
+
+
+class TestPreloadWithFallbackAllFail:
+    @pytest.mark.asyncio
+    async def test_all_fail_returns_none_emits_error_per_attempt(
+        self, registry_with_bus, capturing_bus
+    ):
+        rtdetr = _FailingDetector()
+
+        class _AlsoFailing(DetectorProvider):
+            name = "google-vision"
+            stage = PipelineStage.DETECT
+            role = "primary"
+            def __init__(self):
+                from neko.core.enums import ResourceType
+                self.resource_type = ResourceType.NETWORK
+                self._loaded = False
+            async def load(self, progress_callback=None):
+                raise RuntimeError("missing api key")
+            async def unload(self): pass
+            @property
+            def is_loaded(self): return self._loaded
+            async def detect(self, image): return None
+
+        registry_with_bus.register(rtdetr)
+        registry_with_bus.register(_AlsoFailing())
+        registry_with_bus._active[PipelineStage.DETECT] = "rtdetr-comic"
+
+        result = await registry_with_bus.preload_with_fallback(PipelineStage.DETECT, "primary")
+        assert result is None
+        # Two model_load_error events, no model_loaded.
+        types = [e[0] for e in capturing_bus.events]
+        assert types.count("model_load_error") == 2
+        assert "model_loaded" not in types
+
+
+class TestPreloadWithFallbackEligibility:
+    @pytest.mark.asyncio
+    async def test_stability_inpainter_is_skipped_silently(
+        self, registry_with_bus, capturing_bus
+    ):
+        from neko.providers.inpainting.stability import StabilityInpainter
+        aot = _make_named_provider(InpainterProvider, "aot", PipelineStage.INPAINT)
+        stab = StabilityInpainter()
+        registry_with_bus.register(aot)
+        registry_with_bus.register(stab)
+        registry_with_bus._active[PipelineStage.INPAINT] = "aot"
+
+        result = await registry_with_bus.preload_with_fallback(PipelineStage.INPAINT, "primary")
+        assert result is aot
+        # Stability is never attempted → no error event for it.
+        for evt_type, payload in capturing_bus.events:
+            assert payload.get("provider") != "stability"
+
+    @pytest.mark.asyncio
+    async def test_deepl_without_api_key_is_skipped(
+        self, registry_with_bus, capturing_bus
+    ):
+        from neko.providers.translation.deepl import DeepLTranslator
+        from neko.providers.translation.google_translate import GoogleTranslator
+        deepl = DeepLTranslator(api_key=None)
+        gt = GoogleTranslator(api_key="fake-key")
+        registry_with_bus.register(deepl)
+        registry_with_bus.register(gt)
+        registry_with_bus._active[PipelineStage.TRANSLATE] = "deepl"
+
+        result = await registry_with_bus.preload_with_fallback(PipelineStage.TRANSLATE, "primary")
+        assert result is gt
+        # No model_load_error for DeepL — it was skipped, not attempted.
+        for evt_type, payload in capturing_bus.events:
+            if evt_type == "model_load_error":
+                assert payload["provider"] != "deepl"
