@@ -232,6 +232,18 @@ class ProviderRegistry:
         provider or None if every candidate failed or was ineligible.
         """
         for provider in self.iter_role_chain(stage, role):
+            if provider.is_loaded:
+                # Already loaded (e.g., from a prior preload). Adopt as
+                # active for primary role; do not re-emit model_loaded
+                # (the UI already saw it).
+                if role == "primary":
+                    self._active[stage] = provider.name
+                log.info(
+                    "preload: provider '%s' already loaded for (%s, %s)",
+                    provider.name, stage.value, role,
+                )
+                return provider
+
             eligible, reason = _provider_eligible(provider)
             if not eligible:
                 log.info(

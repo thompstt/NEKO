@@ -384,23 +384,6 @@ def registry_with_bus(capturing_bus):
     return ProviderRegistry(capturing_bus)
 
 
-class _FailingDetector(DetectorProvider):
-    name = "rtdetr-comic"
-    stage = PipelineStage.DETECT
-    resource_type = None  # set in __init__
-    role = "primary"
-    def __init__(self):
-        from neko.core.enums import ResourceType
-        self.resource_type = ResourceType.GPU
-        self._loaded = False
-    async def load(self, progress_callback=None):
-        raise RuntimeError("model file missing")
-    async def unload(self): self._loaded = False
-    @property
-    def is_loaded(self): return self._loaded
-    async def detect(self, image): return None
-
-
 class _FailingOCR(OCRProvider):
     """Failing OCR provider whose name appears first in the OCR fallback chain."""
     name = "paddleocr-vl"
@@ -431,6 +414,35 @@ class TestPreloadWithFallbackSuccessPath:
         # Exactly one model_loaded event, no model_load_error events.
         types = [e[0] for e in capturing_bus.events]
         assert "model_loaded" in types
+        assert "model_load_error" not in types
+
+    @pytest.mark.asyncio
+    async def test_already_loaded_provider_returns_without_reloading(
+        self, registry_with_bus, capturing_bus
+    ):
+        # If a provider is already loaded (e.g., from a prior preload),
+        # preload_with_fallback returns it WITHOUT calling load() again
+        # and WITHOUT emitting a redundant model_loaded event.
+        rtdetr = _make_named_provider(DetectorProvider, "rtdetr-comic", PipelineStage.DETECT)
+        registry_with_bus.register(rtdetr)
+        registry_with_bus._active[PipelineStage.DETECT] = "rtdetr-comic"
+
+        # Pre-load via direct flag flip (bypasses load() entirely so we'd
+        # detect a re-load by seeing a model_loaded event we didn't expect).
+        rtdetr._loaded = True
+        load_calls = []
+        original_load = rtdetr.load
+        async def _tracking_load(*args, **kwargs):
+            load_calls.append(1)
+            await original_load(*args, **kwargs)
+        rtdetr.load = _tracking_load
+
+        result = await registry_with_bus.preload_with_fallback(PipelineStage.DETECT, "primary")
+        assert result is rtdetr
+        assert load_calls == []  # load() was never called
+        # No model_loaded event because the provider was already loaded.
+        types = [e[0] for e in capturing_bus.events]
+        assert "model_loaded" not in types
         assert "model_load_error" not in types
 
 
