@@ -28,18 +28,32 @@ class CTDSegmenter(SegmenterProvider):
     HF_REPO = "mayocream/comic-text-detector-onnx"
     HF_FILE = "comic-text-detector.onnx"
 
-    def __init__(self, downloads: DownloadManager | None, onnx_providers: list[str] | None = None):
+    def __init__(
+        self,
+        downloads: DownloadManager | None,
+        onnx_providers: list[str] | None = None,
+        provider_options: list[dict] | None = None,
+    ):
         self._downloads = downloads
         self._session = None
         self._onnx_providers = onnx_providers
+        self._provider_options = provider_options
 
     async def load(self, progress_callback=None) -> None:
         import onnxruntime as ort
 
         model_path = await self._downloads.ensure(self.HF_REPO, self.HF_FILE)
         providers = self._onnx_providers or ["CPUExecutionProvider"]
+        sess_options = ort.SessionOptions()
+        # CoreML EP emits chatty native warnings during graph partitioning;
+        # quiet them at the session level. Inference errors stay visible
+        # because they're at ERROR severity.
+        sess_options.log_severity_level = 3
         self._session = ort.InferenceSession(
-            str(model_path), providers=providers,
+            str(model_path),
+            sess_options=sess_options,
+            providers=providers,
+            provider_options=self._provider_options,
         )
 
     async def unload(self) -> None:

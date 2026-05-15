@@ -142,3 +142,79 @@ class TestCTDSegmenterSegmentSelectsSegOutput:
         assert mask.dtype == np.uint8
         # seg output is all 0.9 → above threshold → mask should be saturated
         assert np.all(mask == 255)
+
+
+class TestCTDSegmenterLoadWithProviderOptions:
+    """Verify provider_options + a quieted SessionOptions are forwarded
+    to ort.InferenceSession when the provider loads."""
+
+    @pytest.mark.asyncio
+    async def test_load_forwards_provider_options(self, monkeypatch, tmp_path):
+        from neko.providers.detection.ctd_segmenter import CTDSegmenter
+
+        captured = {}
+
+        class _DownloadsStub:
+            async def ensure(self, repo, filename):
+                p = tmp_path / "model.onnx"
+                p.write_bytes(b"x")
+                return p
+
+        class _FakeSession:
+            def __init__(self, model_path, sess_options=None, providers=None,
+                         provider_options=None):
+                captured["model_path"] = model_path
+                captured["sess_options"] = sess_options
+                captured["providers"] = providers
+                captured["provider_options"] = provider_options
+            def get_inputs(self):
+                class _IO:
+                    name = "images"
+                return [_IO()]
+
+        # Patch onnxruntime BEFORE the provider's load() imports it.
+        import onnxruntime as ort
+        monkeypatch.setattr(ort, "InferenceSession", _FakeSession)
+
+        seg = CTDSegmenter(
+            downloads=_DownloadsStub(),
+            onnx_providers=["CoreMLExecutionProvider", "CPUExecutionProvider"],
+            provider_options=[{"MLComputeUnits": "CPUAndGPU"}, {}],
+        )
+        await seg.load()
+
+        assert captured["providers"] == ["CoreMLExecutionProvider", "CPUExecutionProvider"]
+        assert captured["provider_options"] == [{"MLComputeUnits": "CPUAndGPU"}, {}]
+        # Severity set to 3 (ERROR) on the SessionOptions.
+        assert captured["sess_options"].log_severity_level == 3
+
+    @pytest.mark.asyncio
+    async def test_load_without_provider_options_still_works(self, monkeypatch, tmp_path):
+        from neko.providers.detection.ctd_segmenter import CTDSegmenter
+
+        captured = {}
+
+        class _DownloadsStub:
+            async def ensure(self, repo, filename):
+                p = tmp_path / "model.onnx"
+                p.write_bytes(b"x")
+                return p
+
+        class _FakeSession:
+            def __init__(self, model_path, sess_options=None, providers=None,
+                         provider_options=None):
+                captured["provider_options"] = provider_options
+                captured["providers"] = providers
+            def get_inputs(self):
+                class _IO:
+                    name = "images"
+                return [_IO()]
+
+        import onnxruntime as ort
+        monkeypatch.setattr(ort, "InferenceSession", _FakeSession)
+
+        seg = CTDSegmenter(downloads=_DownloadsStub())
+        await seg.load()
+
+        assert captured["providers"] == ["CPUExecutionProvider"]
+        assert captured["provider_options"] is None
