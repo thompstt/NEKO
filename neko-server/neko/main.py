@@ -26,6 +26,7 @@ from neko.runtime.event_bus import EventBus
 from neko.runtime.model_registry import ModelRegistry
 from neko.runtime.download_manager import DownloadManager
 from neko.runtime import hf_resolver, ranged_transfer
+from neko.core.enums import PipelineStage
 from neko.runtime.registry import ProviderRegistry
 from neko.runtime.device import torch_device, onnx_providers, coreml_options, quiet_ort_logging
 from neko.pipeline.session import SessionManager
@@ -216,19 +217,20 @@ def create_app(config_path=None, env_file=None) -> FastAPI:
                     name, stage.value,
                 )
 
-        # Preload configured stages.  Detection providers are not
-        # interchangeable (detector, segmenter, font-detector each serve a
-        # distinct role) so never fall back across provider types.
-        for stage in config.preload_stages:
-            active_name = registry.get_active_name(stage)
-            try:
-                log.info("Preloading provider for stage '%s'...", stage.value)
-                await registry.get_or_load(stage)
-            except Exception as exc:
-                log.warning(
-                    "Failed to preload '%s' for stage '%s': %s",
-                    active_name, stage.value, exc,
-                )
+        # Eagerly preload every stage so the first page run pays no
+        # model-load latency. Per-stage role chains live in registry.py
+        # FALLBACK_ORDER; preload_with_fallback walks them, swaps _active
+        # to whichever provider loads, and emits model_loaded /
+        # model_load_error events for the frontend to toast. Failures are
+        # non-fatal — the user can re-download or fix credentials and the
+        # rest of the pipeline stays usable.
+        await registry.preload_with_fallback(PipelineStage.DETECT, "primary")
+        await registry.preload_with_fallback(PipelineStage.DETECT, "segmenter")
+        await registry.preload_with_fallback(PipelineStage.DETECT, "font_detector")
+        await registry.preload_with_fallback(PipelineStage.OCR, "primary")
+        await registry.preload_with_fallback(PipelineStage.TRANSLATE, "primary")
+        await registry.preload_with_fallback(PipelineStage.INPAINT, "primary")
+        await registry.preload_with_fallback(PipelineStage.RENDER, "primary")
 
         # Attach to app.state
         app.state.config = config
