@@ -60,15 +60,6 @@ def onnx_providers(want_coreml: bool = False) -> list[str]:
     if "CUDAExecutionProvider" in available:
         providers.append("CUDAExecutionProvider")
         log.info("ONNX Runtime: CUDAExecutionProvider available")
-    if "CoreMLExecutionProvider" in available:
-        # CoreML on Intel Macs with AMD GPUs can load models but fails
-        # during inference on many operations.  Only enable on Apple Silicon.
-        import platform
-        if platform.machine() == "arm64":
-            providers.append("CoreMLExecutionProvider")
-            log.info("ONNX Runtime: CoreMLExecutionProvider available")
-        else:
-            log.info("ONNX Runtime: CoreMLExecutionProvider skipped (Intel Mac)")
     providers.append("CPUExecutionProvider")
     return providers
 
