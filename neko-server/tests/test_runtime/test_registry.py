@@ -401,6 +401,23 @@ class _FailingDetector(DetectorProvider):
     async def detect(self, image): return None
 
 
+class _FailingOCR(OCRProvider):
+    """Failing OCR provider whose name appears first in the OCR fallback chain."""
+    name = "paddleocr-vl"
+    stage = PipelineStage.OCR
+    role = "primary"
+    def __init__(self):
+        from neko.core.enums import ResourceType
+        self.resource_type = ResourceType.GPU
+        self._loaded = False
+    async def load(self, progress_callback=None):
+        raise RuntimeError("model file missing")
+    async def unload(self): self._loaded = False
+    @property
+    def is_loaded(self): return self._loaded
+    async def recognize(self, image, regions): return []
+
+
 class TestPreloadWithFallbackSuccessPath:
     @pytest.mark.asyncio
     async def test_active_loads_successfully_returns_active(self, registry_with_bus, capturing_bus):
@@ -422,17 +439,19 @@ class TestPreloadWithFallbackFallsBack:
     async def test_active_fails_fallback_loads_active_swapped(
         self, registry_with_bus, capturing_bus
     ):
-        rtdetr = _FailingDetector()
-        gv = _make_named_provider(DetectorProvider, "google-vision", PipelineStage.DETECT)
-        registry_with_bus.register(rtdetr)
-        registry_with_bus.register(gv)
-        registry_with_bus._active[PipelineStage.DETECT] = "rtdetr-comic"
+        # Use OCR stage: fallback chain is ["paddleocr-vl", "manga-ocr"],
+        # neither is in the eligibility skip list.
+        paddle = _FailingOCR()
+        manga = _make_named_provider(OCRProvider, "manga-ocr", PipelineStage.OCR)
+        registry_with_bus.register(paddle)
+        registry_with_bus.register(manga)
+        registry_with_bus._active[PipelineStage.OCR] = "paddleocr-vl"
 
-        result = await registry_with_bus.preload_with_fallback(PipelineStage.DETECT, "primary")
-        assert result is gv
+        result = await registry_with_bus.preload_with_fallback(PipelineStage.OCR, "primary")
+        assert result is manga
         # _active swapped to the one that loaded.
-        assert registry_with_bus.get_active_name(PipelineStage.DETECT) == "google-vision"
-        # One error for rtdetr, one success for google-vision.
+        assert registry_with_bus.get_active_name(PipelineStage.OCR) == "manga-ocr"
+        # One error for paddleocr-vl, one success for manga-ocr.
         types = [e[0] for e in capturing_bus.events]
         assert "model_load_error" in types
         assert "model_loaded" in types
@@ -443,28 +462,30 @@ class TestPreloadWithFallbackAllFail:
     async def test_all_fail_returns_none_emits_error_per_attempt(
         self, registry_with_bus, capturing_bus
     ):
-        rtdetr = _FailingDetector()
+        # Use OCR stage: fallback chain is ["paddleocr-vl", "manga-ocr"],
+        # neither is in the eligibility skip list.
+        paddle = _FailingOCR()
 
-        class _AlsoFailing(DetectorProvider):
-            name = "google-vision"
-            stage = PipelineStage.DETECT
+        class _AlsoFailingOCR(OCRProvider):
+            name = "manga-ocr"
+            stage = PipelineStage.OCR
             role = "primary"
             def __init__(self):
                 from neko.core.enums import ResourceType
-                self.resource_type = ResourceType.NETWORK
+                self.resource_type = ResourceType.CPU
                 self._loaded = False
             async def load(self, progress_callback=None):
-                raise RuntimeError("missing api key")
+                raise RuntimeError("model file missing")
             async def unload(self): pass
             @property
             def is_loaded(self): return self._loaded
-            async def detect(self, image): return None
+            async def recognize(self, image, regions): return []
 
-        registry_with_bus.register(rtdetr)
-        registry_with_bus.register(_AlsoFailing())
-        registry_with_bus._active[PipelineStage.DETECT] = "rtdetr-comic"
+        registry_with_bus.register(paddle)
+        registry_with_bus.register(_AlsoFailingOCR())
+        registry_with_bus._active[PipelineStage.OCR] = "paddleocr-vl"
 
-        result = await registry_with_bus.preload_with_fallback(PipelineStage.DETECT, "primary")
+        result = await registry_with_bus.preload_with_fallback(PipelineStage.OCR, "primary")
         assert result is None
         # Two model_load_error events, no model_loaded.
         types = [e[0] for e in capturing_bus.events]
@@ -508,3 +529,20 @@ class TestPreloadWithFallbackEligibility:
         for evt_type, payload in capturing_bus.events:
             if evt_type == "model_load_error":
                 assert payload["provider"] != "deepl"
+
+    @pytest.mark.asyncio
+    async def test_google_vision_detector_is_skipped_silently(
+        self, registry_with_bus, capturing_bus
+    ):
+        from neko.providers.detection.google_vision import GoogleVisionDetector
+        rtdetr = _make_named_provider(DetectorProvider, "rtdetr-comic", PipelineStage.DETECT)
+        gv = GoogleVisionDetector()
+        registry_with_bus.register(rtdetr)
+        registry_with_bus.register(gv)
+        registry_with_bus._active[PipelineStage.DETECT] = "rtdetr-comic"
+
+        result = await registry_with_bus.preload_with_fallback(PipelineStage.DETECT, "primary")
+        assert result is rtdetr
+        # Google Vision is never attempted → no error event for it.
+        for evt_type, payload in capturing_bus.events:
+            assert payload.get("provider") != "google-vision"

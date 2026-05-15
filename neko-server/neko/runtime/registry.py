@@ -32,17 +32,20 @@ def _provider_eligible(provider) -> tuple[bool, str | None]:
     """Return (eligible, skip_reason) for a fallback candidate.
 
     Eligibility is intentionally narrow:
-    - Stability inpainter is a stub (`inpaint()` raises NotImplementedError).
+    - Stability inpainter and Google Vision detector are stubs (their
+      core methods raise NotImplementedError today).
     - DeepL / Google Translate require an api_key.
 
     Anything else is eligible. Returning (False, reason) means
     `preload_with_fallback` skips this provider silently — no
-    model_load_error is emitted, since "no credentials" is a config
-    issue, not a load failure worth toasting.
+    model_load_error is emitted, since "no credentials" or "stub" is a
+    config issue, not a load failure worth toasting.
     """
     name = getattr(provider, "name", "")
     if name == "stability":
         return False, "stability inpainter has no implementation yet"
+    if name == "google-vision":
+        return False, "google-vision detector has no implementation yet"
     if name == "deepl" and not getattr(provider, "_api_key", None):
         return False, "DEEPL_API_KEY not configured"
     if name == "google-translate" and not getattr(provider, "_api_key", None):
