@@ -91,3 +91,25 @@ def coreml_options(model_label: str) -> list[dict]:
         {"MLComputeUnits": "CPUAndGPU", "ModelCacheDirectory": str(cache_dir)},
         {},
     ]
+
+
+def _set_ort_default_severity(level: int) -> None:
+    """Indirection over ort.set_default_logger_severity for testability."""
+    import onnxruntime as ort
+    ort.set_default_logger_severity(level)
+
+
+def quiet_ort_logging(severity: int = 3) -> None:
+    """Lower ORT's default logger severity to silence CoreML EP noise.
+
+    ORT severity scale: 0=VERBOSE, 1=INFO, 2=WARNING, 3=ERROR, 4=FATAL.
+    Default 3 keeps actionable messages (kernel execution failures) and
+    suppresses the IsInputSupported / GetCapability warnings that the
+    CoreML EP emits during graph-partition planning.
+
+    Apple's native NSLog "Context leak detected, CoreAnalytics returned
+    false" line is NOT silenced here — suppressing it requires os.dup2
+    on file descriptor 2, which is invasive enough to defer.
+    """
+    _set_ort_default_severity(severity)
+    log.info("ORT default logger severity set to %d", severity)

@@ -46,3 +46,19 @@ class TestCoremlOptions:
         with patch.object(device_mod, "_coreml_cache_root", return_value=tmp_path):
             device_mod.coreml_options("ctd")
         assert (tmp_path / "ctd").is_dir()
+
+
+class TestQuietOrtLogging:
+    def test_sets_default_severity_to_error(self):
+        calls = []
+        def fake_set(level): calls.append(level)
+        with patch.object(device_mod, "_set_ort_default_severity", side_effect=fake_set):
+            device_mod.quiet_ort_logging()
+        assert calls == [3]
+
+    def test_severity_argument_passes_through(self):
+        calls = []
+        def fake_set(level): calls.append(level)
+        with patch.object(device_mod, "_set_ort_default_severity", side_effect=fake_set):
+            device_mod.quiet_ort_logging(severity=2)
+        assert calls == [2]
