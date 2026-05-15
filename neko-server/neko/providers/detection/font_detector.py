@@ -12,6 +12,7 @@ from neko.core.enums import PipelineStage, ResourceType
 from neko.core.models import TextRegion, FontHints
 from neko.providers.base import FontDetectorProvider
 from neko.runtime.download_manager import DownloadManager
+from neko.runtime.perf import phase
 
 log = logging.getLogger(__name__)
 
@@ -128,20 +129,23 @@ class FontDetector(FontDetectorProvider):
         if not regions:
             return []
 
-        pil_img = Image.open(io.BytesIO(image)).convert("RGB")
-        batch, crop_widths = self._preprocess(pil_img, regions)
+        async with phase("preprocess"):
+            pil_img = Image.open(io.BytesIO(image)).convert("RGB")
+            batch, crop_widths = self._preprocess(pil_img, regions)
+            input_name = self._session.get_inputs()[0].name
 
-        input_name = self._session.get_inputs()[0].name
-        raw_output = self._session.run(None, {input_name: batch})
-        output = raw_output[0]  # (B, 6162)
+        async with phase("inference"):
+            raw_output = self._session.run(None, {input_name: batch})
+            output = raw_output[0]  # (B, 6162)
 
-        results: list[FontHints] = []
-        for i in range(len(regions)):
-            row = output[i]
-            direction_logits = row[DIRECTION_OFFSET:REGRESSION_OFFSET]
-            regression_raw = row[REGRESSION_OFFSET:]
-            hints = _decode_regression(regression_raw, crop_widths[i], direction_logits)
-            results.append(hints)
+        async with phase("postprocess"):
+            results: list[FontHints] = []
+            for i in range(len(regions)):
+                row = output[i]
+                direction_logits = row[DIRECTION_OFFSET:REGRESSION_OFFSET]
+                regression_raw = row[REGRESSION_OFFSET:]
+                hints = _decode_regression(regression_raw, crop_widths[i], direction_logits)
+                results.append(hints)
 
         return results
 

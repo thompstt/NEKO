@@ -306,3 +306,133 @@ def test_print_shutdown_shows_uptime():
     out = buf.getvalue()
     assert "NEKO Server stopped" in out
     assert "00:02:05" in out
+
+
+# ---------------------------------------------------------------------------
+# perf.stage / perf.run rendering + JsonlPerfHandler install
+# ---------------------------------------------------------------------------
+
+
+def _capture_with_perf(verbose: bool, perf_dir):
+    buf = io.StringIO()
+    install_logging(verbose=verbose, file=buf, force_terminal=False, perf_dir=perf_dir)
+    return buf
+
+
+def test_perf_stage_renders_phases_chip(tmp_path):
+    buf = _capture_with_perf(verbose=False, perf_dir=tmp_path)
+    log = logging.getLogger("neko.pipeline.scheduler")
+    log.info(
+        "perf.stage",
+        extra={
+            "event_type": "perf.stage",
+            "stage": "detect",
+            "page_id": "page_a83fbc12-9999",
+            "provider": "rtdetr-comic",
+            "role": "primary",
+            "stage_total_ms": 211,
+            "sema_wait_ms": 0.4,  # sub-ms — should be omitted
+            "phases": {"preprocess_ms": 18.0, "inference_ms": 98.0, "postprocess_ms": 26.0},
+            "gpu": {"peak_alloc_mb": None, "peak_reserved_mb": None},
+        },
+    )
+    out = buf.getvalue()
+    assert "⏱" in out
+    assert "DETECT" in out
+    assert "page_a83f" in out
+    assert "211 ms" in out
+    assert "pre 18" in out and "inf 98" in out and "post 26" in out
+    assert "wait" not in out  # sub-ms wait omitted
+    assert "gpu" not in out
+
+
+def test_perf_stage_shows_wait_when_above_one_ms(tmp_path):
+    buf = _capture_with_perf(verbose=False, perf_dir=tmp_path)
+    log = logging.getLogger("neko.pipeline.scheduler")
+    log.info(
+        "perf.stage",
+        extra={
+            "event_type": "perf.stage",
+            "stage": "ocr",
+            "page_id": "page_x",
+            "stage_total_ms": 3100,
+            "sema_wait_ms": 12.4,
+            "phases": {"inference_ms": 2980.0},
+            "gpu": {"peak_alloc_mb": None, "peak_reserved_mb": None},
+        },
+    )
+    out = buf.getvalue()
+    assert "wait 12" in out
+
+
+def test_perf_stage_shows_gpu_chip_when_present(tmp_path):
+    buf = _capture_with_perf(verbose=False, perf_dir=tmp_path)
+    log = logging.getLogger("neko.pipeline.scheduler")
+    log.info(
+        "perf.stage",
+        extra={
+            "event_type": "perf.stage",
+            "stage": "inpaint",
+            "page_id": "page_x",
+            "stage_total_ms": 2000,
+            "sema_wait_ms": 0,
+            "phases": {"inference_ms": 1620.0},
+            "gpu": {"peak_alloc_mb": 6000.0, "peak_reserved_mb": 6400.0},
+        },
+    )
+    out = buf.getvalue()
+    # 6000 MB -> 5.9 GB, 6400 MB -> 6.2 GB (using 1024-based MiB→GiB)
+    assert "gpu" in out
+    assert "GB" in out
+
+
+def test_perf_run_renders_arrow_chain(tmp_path):
+    buf = _capture_with_perf(verbose=False, perf_dir=tmp_path)
+    log = logging.getLogger("neko.pipeline.scheduler")
+    log.info(
+        "perf.run",
+        extra={
+            "event_type": "perf.run",
+            "run_id": "r_abc",
+            "page_id": "page_x",
+            "total_ms": 6000,
+            "stages": ["detect", "ocr", "translate", "inpaint", "render"],
+        },
+    )
+    out = buf.getvalue()
+    assert "⌛" in out
+    assert "page_x" in out
+    assert "6.0 s" in out
+    assert "detect" in out and "→" in out and "render" in out
+
+
+def test_install_logging_attaches_jsonl_perf_handler(tmp_path):
+    """The JsonlPerfHandler is wired alongside the Rich handler."""
+    from neko.runtime.perf import JsonlPerfHandler
+
+    _capture_with_perf(verbose=False, perf_dir=tmp_path)
+    root = logging.getLogger()
+    assert any(isinstance(h, NekoRichHandler) for h in root.handlers)
+    assert any(isinstance(h, JsonlPerfHandler) for h in root.handlers)
+
+
+def test_jsonl_handler_receives_perf_events(tmp_path):
+    """A perf.* record emitted after install_logging lands in the JSONL file."""
+    _capture_with_perf(verbose=False, perf_dir=tmp_path)
+    log = logging.getLogger("neko.pipeline.scheduler")
+    log.info(
+        "perf.stage",
+        extra={
+            "event_type": "perf.stage",
+            "stage": "detect",
+            "page_id": "page_x",
+            "stage_total_ms": 100,
+            "phases": {},
+            "gpu": {"peak_alloc_mb": None, "peak_reserved_mb": None},
+        },
+    )
+    import json as _json
+    files = list(tmp_path.glob("perf-*.jsonl"))
+    assert len(files) == 1
+    rows = [_json.loads(line) for line in files[0].read_text(encoding="utf-8").splitlines()]
+    assert any(r.get("event_type") == "perf.stage" for r in rows)

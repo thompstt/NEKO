@@ -12,6 +12,12 @@ from neko.core.enums import PipelineStage, ResourceType
 from neko.core.models import DetectionResult, FontHints, RecognizedText, TextRegion
 from neko.pipeline.session import SessionManager
 from neko.providers.base import SegmenterProvider, FontDetectorProvider
+from neko.runtime.perf import (
+    PhaseRecorder,
+    new_run_id,
+    reset_recorder,
+    set_recorder,
+)
 from neko.runtime.registry import ProviderRegistry
 
 log = logging.getLogger(__name__)
@@ -81,6 +87,7 @@ class PipelineScheduler:
         }
         self._ocr_region_types = ocr_region_types or ["caption"]
         self._inpaint_region_types = inpaint_region_types or ["caption"]
+        self._current_run_id: str | None = None
 
     # ------------------------------------------------------------------
     # Internal helpers
@@ -102,19 +109,66 @@ class PipelineScheduler:
         if not provider.is_loaded:
             await provider.load()
 
-    async def _run_auxiliary_segment(self, provider: SegmenterProvider, image: bytes) -> np.ndarray:
+    async def _run_auxiliary_segment(
+        self, provider: SegmenterProvider, image: bytes, page_id: str,
+    ) -> np.ndarray:
         await self._load_if_needed(provider)
-        semaphore = self._semaphores[provider.resource_type]
-        async with semaphore:
-            return await provider.segment(image)
+        return await self._run_auxiliary(
+            provider, page_id, lambda: provider.segment(image),
+        )
 
     async def _run_auxiliary_font(
-        self, provider: FontDetectorProvider, image: bytes, regions: list[TextRegion],
+        self,
+        provider: FontDetectorProvider,
+        image: bytes,
+        regions: list[TextRegion],
+        page_id: str,
     ) -> list[FontHints]:
         await self._load_if_needed(provider)
+        return await self._run_auxiliary(
+            provider, page_id, lambda: provider.detect_fonts(image, regions),
+        )
+
+    async def _run_auxiliary(self, provider, page_id: str, call):
+        """Run *call* under the provider's own recorder + semaphore; emit perf.stage."""
+        recorder = PhaseRecorder()
+        token = set_recorder(recorder)
+        stage_start = time.perf_counter()
         semaphore = self._semaphores[provider.resource_type]
-        async with semaphore:
-            return await provider.detect_fonts(image, regions)
+        try:
+            wait_start = time.perf_counter()
+            async with semaphore:
+                sema_wait_ms = (time.perf_counter() - wait_start) * 1000.0
+                hold_start = time.perf_counter()
+                result = await call()
+                sema_hold_ms = (time.perf_counter() - hold_start) * 1000.0
+        finally:
+            reset_recorder(token)
+
+        stage_total_ms = (time.perf_counter() - stage_start) * 1000.0
+        log.info(
+            "perf.stage",
+            extra={
+                "event_type": "perf.stage",
+                "run_id": self._current_run_id or new_run_id(),
+                "page_id": page_id,
+                "stage": PipelineStage.DETECT.value,
+                "provider": provider.name,
+                "role": getattr(provider, "role", "primary"),
+                "sema_wait_ms": sema_wait_ms,
+                "sema_hold_ms": sema_hold_ms,
+                "aux_fan_out_ms": 0.0,
+                "persist_ms": 0.0,
+                "stage_total_ms": stage_total_ms,
+                "phases": dict(recorder.phases),
+                "gpu": {
+                    "peak_alloc_mb": recorder.gpu_peak_alloc_mb,
+                    "peak_reserved_mb": recorder.gpu_peak_reserved_mb,
+                },
+                "extras": dict(recorder.extras),
+            },
+        )
+        return result
 
     async def _dispatch(self, stage: PipelineStage, session) -> Any:
         """Call the already-loaded primary provider method for *stage*.
@@ -172,6 +226,7 @@ class PipelineScheduler:
         result: DetectionResult,
         image: bytes,
         auxiliaries: list,
+        page_id: str,
     ) -> DetectionResult:
         segmenter = None
         font_detector = None
@@ -184,11 +239,11 @@ class PipelineScheduler:
         tasks: list[asyncio.Task] = []
         if segmenter:
             tasks.append(asyncio.create_task(
-                self._run_auxiliary_segment(segmenter, image)
+                self._run_auxiliary_segment(segmenter, image, page_id)
             ))
         if font_detector:
             tasks.append(asyncio.create_task(
-                self._run_auxiliary_font(font_detector, image, result.regions)
+                self._run_auxiliary_font(font_detector, image, result.regions, page_id)
             ))
 
         if not tasks:
@@ -234,19 +289,44 @@ class PipelineScheduler:
         provider = await self._registry.get_or_load(stage, provider_progress)
         semaphore = self._semaphores[provider.resource_type]
 
-        start = time.perf_counter()
-        async with semaphore:
-            result = await self._dispatch(stage, session)
+        # run_id is shared across a run_all invocation when one is in flight,
+        # otherwise each run_stage call gets its own.
+        run_id = self._current_run_id or new_run_id()
+        recorder = PhaseRecorder()
+        token = set_recorder(recorder)
+        stage_start = time.perf_counter()
 
-        # Auxiliary fan-out runs OUTSIDE the primary semaphore so providers sharing
-        # the same resource type (e.g., GPU primary + GPU segmenter) don't deadlock.
-        if stage == PipelineStage.DETECT:
-            auxiliaries = self._registry.get_auxiliaries(PipelineStage.DETECT)
-            if auxiliaries:
-                result = await self._run_detect_auxiliaries(result, session.image, auxiliaries)
+        try:
+            wait_start = time.perf_counter()
+            async with semaphore:
+                sema_wait_ms = (time.perf_counter() - wait_start) * 1000.0
+                hold_start = time.perf_counter()
+                result = await self._dispatch(stage, session)
+                sema_hold_ms = (time.perf_counter() - hold_start) * 1000.0
 
-        await self._sessions.persist_stage(page_id, stage, result)
-        duration_ms = (time.perf_counter() - start) * 1000.0
+            # Auxiliary fan-out runs OUTSIDE the primary semaphore so providers sharing
+            # the same resource type (e.g., GPU primary + GPU segmenter) don't deadlock.
+            aux_fan_out_ms = 0.0
+            if stage == PipelineStage.DETECT:
+                auxiliaries = self._registry.get_auxiliaries(PipelineStage.DETECT)
+                if auxiliaries:
+                    # Auxiliary calls install their own recorder; clear ours during
+                    # the fan-out so the primary's phases aren't polluted.
+                    reset_recorder(token)
+                    aux_start = time.perf_counter()
+                    result = await self._run_detect_auxiliaries(
+                        result, session.image, auxiliaries, page_id,
+                    )
+                    aux_fan_out_ms = (time.perf_counter() - aux_start) * 1000.0
+                    token = set_recorder(recorder)
+
+            persist_start = time.perf_counter()
+            await self._sessions.persist_stage(page_id, stage, result)
+            persist_ms = (time.perf_counter() - persist_start) * 1000.0
+        finally:
+            reset_recorder(token)
+
+        stage_total_ms = (time.perf_counter() - stage_start) * 1000.0
 
         log.info(
             "stage.complete",
@@ -254,8 +334,30 @@ class PipelineScheduler:
                 "event_type": "stage.complete",
                 "stage": stage.value,
                 "page_id": page_id,
-                "duration_ms": duration_ms,
+                "duration_ms": stage_total_ms,
                 "detail": _stage_detail(stage, result),
+            },
+        )
+        log.info(
+            "perf.stage",
+            extra={
+                "event_type": "perf.stage",
+                "run_id": run_id,
+                "page_id": page_id,
+                "stage": stage.value,
+                "provider": provider.name,
+                "role": "primary",
+                "sema_wait_ms": sema_wait_ms,
+                "sema_hold_ms": sema_hold_ms,
+                "aux_fan_out_ms": aux_fan_out_ms,
+                "persist_ms": persist_ms,
+                "stage_total_ms": stage_total_ms,
+                "phases": dict(recorder.phases),
+                "gpu": {
+                    "peak_alloc_mb": recorder.gpu_peak_alloc_mb,
+                    "peak_reserved_mb": recorder.gpu_peak_reserved_mb,
+                },
+                "extras": dict(recorder.extras),
             },
         )
         return result
@@ -266,18 +368,40 @@ class PipelineScheduler:
         progress: StageProgressCallback | None = None,
     ) -> None:
         session = self._sessions.get(page_id)
+        run_id = new_run_id()
+        self._current_run_id = run_id
+        start_ts = time.time()
         start = time.perf_counter()
-        for stage in STAGE_ORDER:
-            if stage in session.artifacts:
-                continue
-            await self.run_stage(page_id, stage, progress)
+        executed: list[str] = []
+        try:
+            for stage in STAGE_ORDER:
+                if stage in session.artifacts:
+                    continue
+                await self.run_stage(page_id, stage, progress)
+                executed.append(stage.value)
+        finally:
+            self._current_run_id = None
+
         duration_ms = (time.perf_counter() - start) * 1000.0
+        end_ts = time.time()
         log.info(
             "page.complete",
             extra={
                 "event_type": "page.complete",
                 "page_id": page_id,
                 "duration_ms": duration_ms,
+            },
+        )
+        log.info(
+            "perf.run",
+            extra={
+                "event_type": "perf.run",
+                "run_id": run_id,
+                "page_id": page_id,
+                "start_ts": start_ts,
+                "end_ts": end_ts,
+                "total_ms": duration_ms,
+                "stages": executed,
             },
         )
 

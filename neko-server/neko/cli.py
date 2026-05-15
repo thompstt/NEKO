@@ -100,7 +100,7 @@ def _run_serve(args: argparse.Namespace) -> int:
     host = args.host or cfg.host
     port = args.port or cfg.port
 
-    install_logging(verbose=args.verbose)
+    install_logging(verbose=args.verbose, perf_dir=Path("~/.neko").expanduser())
     console = Console()
 
     if args.reload:
@@ -160,7 +160,7 @@ def _reload_factory():
     port = int(os.environ.get("NEKO_DISPLAY_PORT", "8080"))
     verbose = os.environ.get("NEKO_VERBOSE", "0") == "1"
 
-    install_logging(verbose=verbose)
+    install_logging(verbose=verbose, perf_dir=Path("~/.neko").expanduser())
     console = Console()
     app = create_app(config_path=Path(cp) if cp else None)
     _wrap_lifespan_with_banner(app, console=console, host=host, port=port)

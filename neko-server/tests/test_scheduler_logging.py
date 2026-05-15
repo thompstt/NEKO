@@ -37,6 +37,8 @@ class _FakeProvider:
         self.is_loaded = True
         self.resource_type = ResourceType.CPU
         self.stage = PipelineStage.DETECT
+        self.name = "fake-detector"
+        self.role = "primary"
 
     async def detect(self, image):
         return DetectionResult(regions=[], mask=None, metadata={})

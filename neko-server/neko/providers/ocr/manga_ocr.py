@@ -20,6 +20,7 @@ from neko.core.enums import BlockType, PipelineStage, RegionType, ResourceType
 from neko.core.models import RecognizedText, TextRegion
 from neko.providers.base import OCRProvider
 from neko.runtime.download_manager import DownloadManager
+from neko.runtime.perf import current_recorder, gpu_peak, phase
 
 log = logging.getLogger(__name__)
 
@@ -138,27 +139,37 @@ class MangaOcrProvider(OCRProvider):
         pil_img = Image.open(io.BytesIO(image)).convert("RGB")
         img_w, img_h = pil_img.size
 
+        regions_processed = 0
         results: list[RecognizedText] = []
         for region in regions:
             if not self._should_ocr(region):
                 results.append(RecognizedText(region=region, text="", confidence=0.0))
                 continue
 
-            crop = self._crop_with_padding(pil_img, region, img_w, img_h)
-            if min(crop.size) < self.MIN_CROP_PX:
+            async with phase("preprocess"):
+                crop = self._crop_with_padding(pil_img, region, img_w, img_h)
+                too_small = min(crop.size) < self.MIN_CROP_PX
+            if too_small:
                 results.append(RecognizedText(region=region, text="", confidence=0.0))
                 continue
 
             try:
-                text = await asyncio.to_thread(self._infer_one, crop)
+                async with phase("inference"), gpu_peak():
+                    text = await asyncio.to_thread(self._infer_one, crop)
+                regions_processed += 1
             except Exception as exc:
                 log.warning("manga-ocr failed for region %s: %s", region.bounding_box, exc)
                 text = ""
 
-            # manga-ocr doesn't expose per-token logprobs; report 1.0 when we
-            # produced text and 0.0 when we couldn't. Downstream consumers
-            # treat anything > 0 as "trustworthy."
-            confidence = 1.0 if text else 0.0
-            results.append(RecognizedText(region=region, text=text, confidence=confidence))
+            async with phase("postprocess"):
+                # manga-ocr doesn't expose per-token logprobs; report 1.0 when we
+                # produced text and 0.0 when we couldn't. Downstream consumers
+                # treat anything > 0 as "trustworthy."
+                confidence = 1.0 if text else 0.0
+                results.append(RecognizedText(region=region, text=text, confidence=confidence))
+
+        rec = current_recorder()
+        if rec is not None:
+            rec.record_extra("regions_processed", regions_processed)
 
         return results

@@ -232,6 +232,7 @@ from neko.core.enums import PipelineStage, ResourceType
 from neko.core.models import TextRegion
 from neko.providers.base import InpainterProvider
 from neko.runtime.download_manager import DownloadManager
+from neko.runtime.perf import current_recorder, gpu_peak, phase
 
 
 class AOTProvider(InpainterProvider):
@@ -269,83 +270,99 @@ class AOTProvider(InpainterProvider):
         regions: list[TextRegion],
         mask_data: Any = None,
     ) -> bytes:
-        pil_img = Image.open(io.BytesIO(image)).convert("RGB")
-        img_np = np.array(pil_img)
-        h, w = img_np.shape[:2]
+        async with phase("preprocess"):
+            pil_img = Image.open(io.BytesIO(image)).convert("RGB")
+            img_np = np.array(pil_img)
+            h, w = img_np.shape[:2]
 
-        mask_np = np.zeros((h, w), dtype=np.uint8)
-        for region in regions:
-            x0, y0, x1, y1 = (int(v) for v in region.bounding_box)
-            x0 = max(0, x0); y0 = max(0, y0); x1 = min(w, x1); y1 = min(h, y1)
-            mask_np[y0:y1, x0:x1] = 255
+            seg_mask = mask_data if isinstance(mask_data, np.ndarray) and mask_data.shape == (h, w) else None
 
-        if mask_np.max() == 0:
-            buf = io.BytesIO()
-            pil_img.save(buf, format="PNG")
-            return buf.getvalue()
+            mask_np = np.zeros((h, w), dtype=np.uint8)
+            for region in regions:
+                x0, y0, x1, y1 = (int(v) for v in region.bounding_box)
+                x0 = max(0, x0); y0 = max(0, y0); x1 = min(w, x1); y1 = min(h, y1)
+                if seg_mask is not None:
+                    mask_np[y0:y1, x0:x1] = np.where(seg_mask[y0:y1, x0:x1] > 127, 255, mask_np[y0:y1, x0:x1])
+                else:
+                    mask_np[y0:y1, x0:x1] = 255
 
-        # 1. Downscale to MAX_SIDE if needed.
-        scale = min(1.0, self.MAX_SIDE / max(h, w))
-        if scale < 1.0:
-            new_w = max(1, int(round(w * scale)))
-            new_h = max(1, int(round(h * scale)))
-            img_resized = cv2.resize(img_np, (new_w, new_h), interpolation=cv2.INTER_AREA)
-            mask_resized = cv2.resize(mask_np, (new_w, new_h), interpolation=cv2.INTER_NEAREST)
-        else:
-            img_resized = img_np
-            mask_resized = mask_np
-        h2, w2 = img_resized.shape[:2]
+            if seg_mask is not None and np.count_nonzero(mask_np) > 0:
+                kernel = cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (5, 5))
+                mask_np = cv2.dilate(mask_np, kernel, iterations=2)
 
-        # 2. Pad bottom/right to multiple of PAD_MOD.
-        pad_h = (self.PAD_MOD - (h2 % self.PAD_MOD)) % self.PAD_MOD
-        pad_w = (self.PAD_MOD - (w2 % self.PAD_MOD)) % self.PAD_MOD
-        if pad_h or pad_w:
-            img_padded = cv2.copyMakeBorder(img_resized, 0, pad_h, 0, pad_w, cv2.BORDER_REFLECT)
-            mask_padded = cv2.copyMakeBorder(mask_resized, 0, pad_h, 0, pad_w, cv2.BORDER_CONSTANT, value=0)
-        else:
-            img_padded = img_resized
-            mask_padded = mask_resized
+            if mask_np.max() == 0:
+                buf = io.BytesIO()
+                pil_img.save(buf, format="PNG")
+                return buf.getvalue()
 
-        # AOTGenerator requires min spatial dim > 64 (head downsamples 4x, AOTBlock uses
-        # ReflectionPad2d(16) at the bottleneck which requires latent_dim > 16). Manga
-        # pages are always larger than this in practice; if we ever see a tiny input,
-        # surface a clear error rather than a cryptic torch padding RuntimeError.
-        if min(img_padded.shape[:2]) <= 64:
-            raise ValueError(
-                f"AOTProvider input too small after downscaling: "
-                f"shape={img_padded.shape[:2]}; need min spatial dim > 64"
-            )
+            # 1. Downscale to MAX_SIDE if needed.
+            scale = min(1.0, self.MAX_SIDE / max(h, w))
+            if scale < 1.0:
+                new_w = max(1, int(round(w * scale)))
+                new_h = max(1, int(round(h * scale)))
+                img_resized = cv2.resize(img_np, (new_w, new_h), interpolation=cv2.INTER_AREA)
+                mask_resized = cv2.resize(mask_np, (new_w, new_h), interpolation=cv2.INTER_NEAREST)
+            else:
+                img_resized = img_np
+                mask_resized = mask_np
+            h2, w2 = img_resized.shape[:2]
 
-        # 3. To tensors. Input image normalized to [-1, 1].
-        img_t = torch.from_numpy(img_padded).permute(2, 0, 1).unsqueeze(0).float()
-        img_t = img_t / 127.5 - 1.0
-        mask_t = torch.from_numpy(mask_padded).unsqueeze(0).unsqueeze(0).float() / 255.0
-        mask_t = (mask_t >= 0.5).float()
-        img_t = img_t.to(self._device)
-        mask_t = mask_t.to(self._device)
+            # 2. Pad bottom/right to multiple of PAD_MOD.
+            pad_h = (self.PAD_MOD - (h2 % self.PAD_MOD)) % self.PAD_MOD
+            pad_w = (self.PAD_MOD - (w2 % self.PAD_MOD)) % self.PAD_MOD
+            if pad_h or pad_w:
+                img_padded = cv2.copyMakeBorder(img_resized, 0, pad_h, 0, pad_w, cv2.BORDER_REFLECT)
+                mask_padded = cv2.copyMakeBorder(mask_resized, 0, pad_h, 0, pad_w, cv2.BORDER_CONSTANT, value=0)
+            else:
+                img_padded = img_resized
+                mask_padded = mask_resized
 
-        # 4. Mask out text region in input.
-        img_masked = img_t * (1 - mask_t)
+            # AOTGenerator requires min spatial dim > 64 (head downsamples 4x, AOTBlock uses
+            # ReflectionPad2d(16) at the bottleneck which requires latent_dim > 16). Manga
+            # pages are always larger than this in practice; if we ever see a tiny input,
+            # surface a clear error rather than a cryptic torch padding RuntimeError.
+            if min(img_padded.shape[:2]) <= 64:
+                raise ValueError(
+                    f"AOTProvider input too small after downscaling: "
+                    f"shape={img_padded.shape[:2]}; need min spatial dim > 64"
+                )
+
+            # 3. To tensors. Input image normalized to [-1, 1].
+            img_t = torch.from_numpy(img_padded).permute(2, 0, 1).unsqueeze(0).float()
+            img_t = img_t / 127.5 - 1.0
+            mask_t = torch.from_numpy(mask_padded).unsqueeze(0).unsqueeze(0).float() / 255.0
+            mask_t = (mask_t >= 0.5).float()
+            img_t = img_t.to(self._device)
+            mask_t = mask_t.to(self._device)
+
+            # 4. Mask out text region in input.
+            img_masked = img_t * (1 - mask_t)
+
+        rec = current_recorder()
+        if rec is not None:
+            rec.record_extra("downscale_ratio", float(scale))
 
         # 5. Forward.
-        with torch.no_grad():
-            pred = self._model(img_masked, mask_t)
+        async with phase("inference"), gpu_peak():
+            with torch.no_grad():
+                pred = self._model(img_masked, mask_t)
 
-        # 6. Denormalize output and unpad.
-        pred = pred.to(torch.float32)
-        out_np = ((pred.squeeze(0).permute(1, 2, 0).cpu().numpy() + 1.0) * 127.5)
-        out_np = np.clip(out_np, 0, 255).astype(np.uint8)
-        out_np = out_np[:h2, :w2]
+        async with phase("postprocess"):
+            # 6. Denormalize output and unpad.
+            pred = pred.to(torch.float32)
+            out_np = ((pred.squeeze(0).permute(1, 2, 0).cpu().numpy() + 1.0) * 127.5)
+            out_np = np.clip(out_np, 0, 255).astype(np.uint8)
+            out_np = out_np[:h2, :w2]
 
-        # 7. Upscale back to original size if we downscaled.
-        if scale < 1.0:
-            out_np = cv2.resize(out_np, (w, h), interpolation=cv2.INTER_LINEAR)
+            # 7. Upscale back to original size if we downscaled.
+            if scale < 1.0:
+                out_np = cv2.resize(out_np, (w, h), interpolation=cv2.INTER_LINEAR)
 
-        # 8. Composite predicted pixels back over the original using the original mask.
-        mask_3 = (mask_np > 0)[..., None]
-        composite = np.where(mask_3, out_np, img_np)
+            # 8. Composite predicted pixels back over the original using the original mask.
+            mask_3 = (mask_np > 0)[..., None]
+            composite = np.where(mask_3, out_np, img_np)
 
-        result_img = Image.fromarray(composite)
-        buf = io.BytesIO()
-        result_img.save(buf, format="PNG")
-        return buf.getvalue()
+            result_img = Image.fromarray(composite)
+            buf = io.BytesIO()
+            result_img.save(buf, format="PNG")
+            return buf.getvalue()

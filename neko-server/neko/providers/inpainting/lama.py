@@ -15,6 +15,7 @@ from neko.core.enums import PipelineStage, ResourceType
 from neko.core.models import TextRegion
 from neko.providers.base import InpainterProvider
 from neko.runtime.download_manager import DownloadManager
+from neko.runtime.perf import current_recorder, gpu_peak, phase
 
 
 # ---------------------------------------------------------------------------
@@ -283,6 +284,7 @@ class LaMaProvider(InpainterProvider):
 
         if max(h, w) <= self.CROP_TRIGGER:
             self._forward_crop(img_np, mask_np, 0, 0, w, h)
+            windows_count = 1
         else:
             contours, _ = cv2.findContours(mask_np, cv2.RETR_EXTERNAL, cv2.CHAIN_APPROX_SIMPLE)
             windows = []
@@ -292,6 +294,11 @@ class LaMaProvider(InpainterProvider):
             windows = self._merge_windows(windows)
             for x0, y0, x1, y1 in windows:
                 self._forward_crop(img_np, mask_np, x0, y0, x1, y1)
+            windows_count = len(windows)
+
+        rec = current_recorder()
+        if rec is not None:
+            rec.record_extra("lama_windows", windows_count)
 
         return img_np
 
@@ -305,78 +312,40 @@ class LaMaProvider(InpainterProvider):
         regions: list[TextRegion],
         mask_data: Any = None,
     ) -> bytes:
-        pil_img = Image.open(io.BytesIO(image)).convert("RGB")
-        img_np = np.array(pil_img)
-        h, w = img_np.shape[:2]
+        async with phase("preprocess"):
+            pil_img = Image.open(io.BytesIO(image)).convert("RGB")
+            img_np = np.array(pil_img)
+            h, w = img_np.shape[:2]
 
-        bubble_mask: np.ndarray | None = mask_data if isinstance(mask_data, np.ndarray) else None
+            seg_mask: np.ndarray | None = None
+            if isinstance(mask_data, np.ndarray) and mask_data.shape == (h, w):
+                seg_mask = mask_data
 
-        # --- Build initial mask from text regions (3px base padding) ---
-        mask_np = np.zeros((h, w), dtype=np.uint8)
-        for region in regions:
-            x0, y0, x1, y1 = (int(v) for v in region.bounding_box)
-            bx0 = max(0, x0 - 3)
-            by0 = max(0, y0 - 3)
-            bx1 = min(w, x1 + 3)
-            by1 = min(h, y1 + 3)
-            mask_np[by0:by1, bx0:bx1] = 255
-
-        if np.count_nonzero(mask_np) == 0:
-            buf = io.BytesIO()
-            pil_img.save(buf, format="PNG")
-            return buf.getvalue()
-
-        # --- Stage 1: Close glyph edges (diamond kernel dilation) ---
-        diamond_kernel = cv2.getStructuringElement(cv2.MORPH_CROSS, (5, 5))
-        mask_np = cv2.dilate(mask_np, diamond_kernel, iterations=1)
-
-        # --- Stage 2: Font-scaled expansion clipped to bubble boundary ---
-        if bubble_mask is not None and bubble_mask.shape == (h, w):
-            expanded = mask_np.copy()
-            expand_kernel = cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (3, 3))
-            gray = cv2.cvtColor(img_np, cv2.COLOR_RGB2GRAY)
-            white_zone = (gray > 200).astype(np.uint8) * 255
-
+            # --- Build initial mask from text regions ---
+            mask_np = np.zeros((h, w), dtype=np.uint8)
             for region in regions:
-                rx0, ry0, rx1, ry1 = (int(v) for v in region.bounding_box)
-                rx0 = max(0, rx0)
-                ry0 = max(0, ry0)
-                rx1 = min(w, rx1)
-                ry1 = min(h, ry1)
+                x0, y0, x1, y1 = (int(v) for v in region.bounding_box)
+                bx0 = max(0, x0 - 3)
+                by0 = max(0, y0 - 3)
+                bx1 = min(w, x1 + 3)
+                by1 = min(h, y1 + 3)
+                if seg_mask is not None:
+                    mask_np[by0:by1, bx0:bx1] = np.where(
+                        seg_mask[by0:by1, bx0:bx1] > 127, 255, mask_np[by0:by1, bx0:bx1]
+                    )
+                else:
+                    mask_np[by0:by1, bx0:bx1] = 255
 
-                roi_bubble = bubble_mask[ry0:ry1, rx0:rx1]
-                nonzero_ids = roi_bubble[roi_bubble > 0]
-                if len(nonzero_ids) == 0:
-                    # Non-bubble text: fall back to white-pixel dilation
-                    region_mask = np.zeros((h, w), dtype=np.uint8)
-                    region_mask[ry0:ry1, rx0:rx1] = mask_np[ry0:ry1, rx0:rx1]
-                    for _ in range(min(8, 8)):
-                        dilated = cv2.dilate(region_mask, expand_kernel)
-                        region_mask = cv2.bitwise_and(dilated, white_zone)
-                        region_mask = cv2.bitwise_or(region_mask, mask_np)
-                    expanded = cv2.bitwise_or(expanded, region_mask)
-                    continue
+            if np.count_nonzero(mask_np) == 0:
+                buf = io.BytesIO()
+                pil_img.save(buf, format="PNG")
+                return buf.getvalue()
 
-                dominant_id = int(np.bincount(nonzero_ids).argmax())
+            # --- Stage 1: Close glyph edges (diamond kernel dilation) ---
+            diamond_kernel = cv2.getStructuringElement(cv2.MORPH_CROSS, (5, 5))
+            mask_np = cv2.dilate(mask_np, diamond_kernel, iterations=1)
 
-                font_size = ry1 - ry0
-                radius = max(2, min(8, int(font_size * 0.16)))
-
-                bubble_zone = (bubble_mask == dominant_id).astype(np.uint8) * 255
-
-                region_mask = np.zeros((h, w), dtype=np.uint8)
-                region_mask[ry0:ry1, rx0:rx1] = mask_np[ry0:ry1, rx0:rx1]
-
-                for _ in range(radius):
-                    dilated = cv2.dilate(region_mask, expand_kernel)
-                    dilated = cv2.bitwise_and(dilated, bubble_zone)
-                    region_mask = cv2.bitwise_or(region_mask, dilated)
-
-                expanded = cv2.bitwise_or(expanded, region_mask)
-
-            mask_np = expanded
-        else:
-            # No bubble mask — white-pixel dilation fallback
+            # --- Stage 2: White-pixel-bounded expansion ---
             gray = cv2.cvtColor(img_np, cv2.COLOR_RGB2GRAY)
             white_zone = (gray > 200).astype(np.uint8) * 255
             expand_kernel = cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (3, 3))
@@ -387,33 +356,33 @@ class LaMaProvider(InpainterProvider):
                 expanded = cv2.bitwise_or(expanded, mask_np)
             mask_np = expanded
 
-        # --- Flat-fill fast path for uniform-color bubbles ---
-        if bubble_mask is not None and bubble_mask.shape == (h, w):
-            bubble_ids_in_mask = np.unique(bubble_mask[mask_np > 0])
-            bubble_ids_in_mask = bubble_ids_in_mask[bubble_ids_in_mask > 0]
-
-            for bid in bubble_ids_in_mask:
-                bid = int(bid)
-                bubble_zone = bubble_mask == bid
-                masked_in_bubble = (mask_np > 0) & bubble_zone
-                unmasked_in_bubble = (~(mask_np > 0)) & bubble_zone
-
-                unmasked_pixels = img_np[unmasked_in_bubble]
-                if len(unmasked_pixels) < 10:
+            # --- Flat-fill fast path for uniform-color regions ---
+            for region in regions:
+                rx0, ry0, rx1, ry1 = (int(v) for v in region.bounding_box)
+                rx0 = max(0, rx0); ry0 = max(0, ry0)
+                rx1 = min(w, rx1); ry1 = min(h, ry1)
+                roi_mask = mask_np[ry0:ry1, rx0:rx1]
+                masked_pixels = roi_mask > 0
+                unmasked_pixels_idx = ~masked_pixels
+                if np.count_nonzero(unmasked_pixels_idx) < 10:
                     continue
-
-                stddevs = unmasked_pixels.astype(float).std(axis=0)
+                roi_img = img_np[ry0:ry1, rx0:rx1]
+                bg_pixels = roi_img[unmasked_pixels_idx]
+                stddevs = bg_pixels.astype(float).std(axis=0)
                 if stddevs.max() < 10:
-                    median_color = np.median(unmasked_pixels, axis=0).astype(np.uint8)
-                    img_np[masked_in_bubble] = median_color
-                    mask_np[masked_in_bubble] = 0
+                    median_color = np.median(bg_pixels, axis=0).astype(np.uint8)
+                    img_np[ry0:ry1, rx0:rx1][masked_pixels] = median_color
+                    mask_np[ry0:ry1, rx0:rx1][masked_pixels] = 0
+
+            remaining = int(np.count_nonzero(mask_np))
 
         # --- LaMa inference on remaining masked pixels ---
-        remaining = int(np.count_nonzero(mask_np))
         if remaining > 0:
-            img_np = self._run_lama(img_np, mask_np)
+            async with phase("inference"), gpu_peak():
+                img_np = self._run_lama(img_np, mask_np)
 
-        result_img = Image.fromarray(img_np)
-        buf = io.BytesIO()
-        result_img.save(buf, format="PNG")
-        return buf.getvalue()
+        async with phase("postprocess"):
+            result_img = Image.fromarray(img_np)
+            buf = io.BytesIO()
+            result_img.save(buf, format="PNG")
+            return buf.getvalue()

@@ -10,6 +10,7 @@ from PIL import Image
 from neko.core.enums import PipelineStage, ResourceType
 from neko.providers.base import SegmenterProvider
 from neko.runtime.download_manager import DownloadManager
+from neko.runtime.perf import gpu_peak, phase
 
 log = logging.getLogger(__name__)
 
@@ -49,18 +50,20 @@ class CTDSegmenter(SegmenterProvider):
         return self._session is not None
 
     async def segment(self, image: bytes) -> np.ndarray:
-        pil_img = Image.open(io.BytesIO(image)).convert("RGB")
-        orig_w, orig_h = pil_img.size
+        async with phase("preprocess"):
+            pil_img = Image.open(io.BytesIO(image)).convert("RGB")
+            orig_w, orig_h = pil_img.size
+            input_tensor, resized_h, resized_w = self._preprocess(pil_img)
+            input_name = self._session.get_inputs()[0].name
 
-        input_tensor, resized_h, resized_w = self._preprocess(pil_img)
+        async with phase("inference"), gpu_peak():
+            # The model has 3 outputs (blk, seg, det); we only need 'seg' — the
+            # text/bubble segmentation mask. Asking for it by name keeps us robust
+            # to output ordering and ignores the irrelevant detections.
+            seg_output = self._session.run(["seg"], {input_name: input_tensor})[0]
 
-        input_name = self._session.get_inputs()[0].name
-        # The model has 3 outputs (blk, seg, det); we only need 'seg' — the
-        # text/bubble segmentation mask. Asking for it by name keeps us robust
-        # to output ordering and ignores the irrelevant detections.
-        seg_output = self._session.run(["seg"], {input_name: input_tensor})[0]
-
-        return self._postprocess(seg_output, resized_h, resized_w, orig_h, orig_w)
+        async with phase("postprocess"):
+            return self._postprocess(seg_output, resized_h, resized_w, orig_h, orig_w)
 
     def _preprocess(self, pil_img: Image.Image) -> tuple[np.ndarray, int, int]:
         orig_w, orig_h = pil_img.size

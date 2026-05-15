@@ -7,6 +7,7 @@ import io
 import logging
 import platform
 import socket
+import time
 import unicodedata
 from typing import Any
 
@@ -17,6 +18,7 @@ from neko.core.enums import BlockType, PipelineStage, RegionType, ResourceType
 from neko.core.models import RecognizedText, TextRegion
 from neko.providers.base import OCRProvider
 from neko.runtime.download_manager import DownloadManager
+from neko.runtime.perf import current_recorder, phase
 
 log = logging.getLogger(__name__)
 
@@ -286,13 +288,11 @@ class PaddleOCRVLProvider(OCRProvider):
         crop: Image.Image,
         bbox: tuple[float, float, float, float],
     ) -> tuple[str, float]:
-        buf = io.BytesIO()
-        crop.save(buf, format="PNG")
-        data_uri = "data:image/png;base64," + base64.b64encode(buf.getvalue()).decode()
-
-        resp = await self._client.post(
-            "/v1/chat/completions",
-            json={
+        async with phase("preprocess"):
+            buf = io.BytesIO()
+            crop.save(buf, format="PNG")
+            data_uri = "data:image/png;base64," + base64.b64encode(buf.getvalue()).decode()
+            payload = {
                 "messages": [{
                     "role": "user",
                     "content": [
@@ -303,24 +303,34 @@ class PaddleOCRVLProvider(OCRProvider):
                 "temperature": 0.0,
                 "max_tokens": self.MAX_TOKENS,
                 "logprobs": True,
-            },
-        )
-        resp.raise_for_status()
-        body = resp.json()
-        choice = body["choices"][0]
-        raw = choice["message"]["content"] or ""
-        text = unicodedata.normalize("NFKC", raw).strip()
-        if not text:
-            return "", 0.0
-        if len(text) > self.MAX_TOKENS * 4:
-            log.warning("OCR runaway output (len=%d) at region %s", len(text), bbox)
-            return "", 0.0
-        return text, _mean_token_prob(choice.get("logprobs"))
+            }
+
+        async with phase("inference"):
+            http_start = time.perf_counter()
+            resp = await self._client.post("/v1/chat/completions", json=payload)
+            resp.raise_for_status()
+            http_ms = (time.perf_counter() - http_start) * 1000.0
+            rec = current_recorder()
+            if rec is not None:
+                rec.extras["http_ms"] = rec.extras.get("http_ms", 0.0) + http_ms
+            body = resp.json()
+
+        async with phase("postprocess"):
+            choice = body["choices"][0]
+            raw = choice["message"]["content"] or ""
+            text = unicodedata.normalize("NFKC", raw).strip()
+            if not text:
+                return "", 0.0
+            if len(text) > self.MAX_TOKENS * 4:
+                log.warning("OCR runaway output (len=%d) at region %s", len(text), bbox)
+                return "", 0.0
+            return text, _mean_token_prob(choice.get("logprobs"))
 
     async def recognize(self, image: bytes, regions: list[TextRegion]) -> list[RecognizedText]:
         pil_img = Image.open(io.BytesIO(image)).convert("RGB")
         img_w, img_h = pil_img.size
 
+        regions_processed = 0
         results: list[RecognizedText] = []
         for region in regions:
             if not self._should_ocr(region):
@@ -334,10 +344,15 @@ class PaddleOCRVLProvider(OCRProvider):
 
             try:
                 text, conf = await self._infer_one(crop, region.bounding_box)
+                regions_processed += 1
             except Exception as exc:
                 log.warning("OCR failed for region %s: %s", region.bounding_box, exc)
                 text, conf = "", 0.0
 
             results.append(RecognizedText(region=region, text=text, confidence=conf))
+
+        rec = current_recorder()
+        if rec is not None:
+            rec.record_extra("regions_processed", regions_processed)
 
         return results

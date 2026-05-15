@@ -13,6 +13,7 @@ from neko.core.enums import PipelineStage, ResourceType, RegionType, BlockType
 from neko.core.models import DetectionResult, TextRegion
 from neko.providers.base import DetectorProvider
 from neko.runtime.download_manager import DownloadManager
+from neko.runtime.perf import gpu_peak, phase
 
 CLASS_MAP: dict[int, tuple[RegionType, BlockType]] = {
     0: (RegionType.BUBBLE, BlockType.TEXT),
@@ -64,23 +65,24 @@ class RTDETRDetector(DetectorProvider):
         return self._session is not None
 
     async def detect(self, image: bytes) -> DetectionResult:
-        pil_img = Image.open(io.BytesIO(image)).convert("RGB")
-        orig_w, orig_h = pil_img.size
+        async with phase("preprocess"):
+            pil_img = Image.open(io.BytesIO(image)).convert("RGB")
+            orig_w, orig_h = pil_img.size
+            input_tensor = self._preprocess(pil_img)
+            orig_sizes = np.array([[orig_w, orig_h]], dtype=np.int64)
 
-        input_tensor = self._preprocess(pil_img)
-        orig_sizes = np.array([[orig_w, orig_h]], dtype=np.int64)
+        async with phase("inference"), gpu_peak():
+            raw_outputs = self._session.run(None, {
+                "images": input_tensor,
+                "orig_target_sizes": orig_sizes,
+            })
 
-        raw_outputs = self._session.run(None, {
-            "images": input_tensor,
-            "orig_target_sizes": orig_sizes,
-        })
-        output_map = dict(zip(self._output_names, raw_outputs))
-
-        labels = output_map.get("labels", raw_outputs[0])[0].astype(np.int64)
-        boxes = output_map.get("boxes", raw_outputs[1])[0].astype(np.float32)
-        scores = output_map.get("scores", raw_outputs[2])[0].astype(np.float32)
-
-        regions = self._postprocess(boxes, scores, labels, orig_w, orig_h)
+        async with phase("postprocess"):
+            output_map = dict(zip(self._output_names, raw_outputs))
+            labels = output_map.get("labels", raw_outputs[0])[0].astype(np.int64)
+            boxes = output_map.get("boxes", raw_outputs[1])[0].astype(np.float32)
+            scores = output_map.get("scores", raw_outputs[2])[0].astype(np.float32)
+            regions = self._postprocess(boxes, scores, labels, orig_w, orig_h)
 
         return DetectionResult(
             regions=regions,

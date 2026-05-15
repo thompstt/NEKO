@@ -20,6 +20,8 @@ _ICONS: dict[str, str] = {
     "model_loaded": "●",
     "model_loading": "○",
     "loading_progress": "○",
+    "perf.stage": "⏱",
+    "perf.run": "⌛",
     "error": "✗",
 }
 
@@ -88,8 +90,53 @@ def _icon_color(event_type: str) -> str:
         "model_loaded": "green",
         "model_loading": "yellow",
         "loading_progress": "yellow",
+        "perf.stage": "magenta",
+        "perf.run": "magenta",
         "error": "red",
     }.get(event_type, "white")
+
+
+# ---------------------------------------------------------------------------
+# perf event helpers
+# ---------------------------------------------------------------------------
+
+
+_PHASE_ABBREV: dict[str, str] = {
+    "preprocess_ms": "pre",
+    "inference_ms": "inf",
+    "postprocess_ms": "post",
+}
+
+# Phase rendering order matches the abbreviation table; anything unknown is
+# appended after, in the order it appears in the dict (Python preserves insertion).
+def _format_phases(phases: dict[str, float] | None) -> str:
+    if not phases:
+        return ""
+    parts: list[str] = []
+    for key in _PHASE_ABBREV:
+        if key in phases:
+            parts.append(f"{_PHASE_ABBREV[key]} {int(round(phases[key]))}")
+    for key, value in phases.items():
+        if key in _PHASE_ABBREV:
+            continue
+        # Trim the trailing _ms so the chip reads as "<name> <ms>"
+        label = key[:-3] if key.endswith("_ms") else key
+        parts.append(f"{label} {int(round(value))}")
+    return " · ".join(parts)
+
+
+def _format_gpu(gpu: dict | None) -> str:
+    if not gpu:
+        return ""
+    alloc = gpu.get("peak_alloc_mb")
+    reserved = gpu.get("peak_reserved_mb")
+    if alloc is None and reserved is None:
+        return ""
+    def _to_gb(mb: float | None) -> str:
+        if mb is None:
+            return "-"
+        return f"{mb / 1024.0:.1f}"
+    return f"gpu {_to_gb(alloc)}/{_to_gb(reserved)} GB"
 
 
 class NekoRichHandler(logging.Handler):
@@ -184,6 +231,33 @@ class NekoRichHandler(logging.Handler):
                 subject=getattr(record, "provider", "?"),
                 duration=bar,
                 detail=f"{int(frac * 100)}%",
+            )
+
+        if event_type == "perf.stage":
+            phases_chip = _format_phases(getattr(record, "phases", None))
+            wait_ms = float(getattr(record, "sema_wait_ms", 0) or 0)
+            wait_chip = f"wait {int(round(wait_ms))}" if wait_ms >= 1.0 else ""
+            gpu_chip = _format_gpu(getattr(record, "gpu", None))
+            detail = "  ".join(c for c in (phases_chip, wait_chip, gpu_chip) if c)
+            total_ms = float(getattr(record, "stage_total_ms", 0) or 0)
+            return self._compose_columns(
+                icon, color,
+                type_col=getattr(record, "stage", "?").upper(),
+                subject=truncate_page_id(getattr(record, "page_id", "")),
+                duration=format_duration(total_ms / 1000.0),
+                detail=detail,
+            )
+
+        if event_type == "perf.run":
+            stages = getattr(record, "stages", []) or []
+            chain = "→".join(stages) if stages else ""
+            total_ms = float(getattr(record, "total_ms", 0) or 0)
+            return self._compose_columns(
+                icon, color,
+                type_col="",
+                subject=truncate_page_id(getattr(record, "page_id", "")) + " run",
+                duration=format_duration(total_ms / 1000.0),
+                detail=chain,
             )
 
         # Unknown event_type — fall back to plain
@@ -294,13 +368,23 @@ def install_logging(
     verbose: bool,
     file: IO[str] | None = None,
     force_terminal: bool | None = None,
+    perf_dir: "Path | None" = None,
 ) -> NekoRichHandler:
-    """Configure the root logger with NekoRichHandler. Returns the handler."""
+    """Configure the root logger with NekoRichHandler. Returns the handler.
+
+    When *perf_dir* is provided, a ``JsonlPerfHandler`` is also attached so
+    ``perf.*`` events tee to ``<perf_dir>/perf-YYYYMMDD.jsonl``. Pass
+    ``perf_dir=None`` (default) to disable the JSONL tee — used by tests
+    that don't want to touch the filesystem.
+    """
     console = Console(file=file, force_terminal=force_terminal, soft_wrap=True)
     handler = NekoRichHandler(verbose=verbose, console=console)
 
     root = logging.getLogger()
     root.handlers = [handler]
+    if perf_dir is not None:
+        from neko.runtime.perf import JsonlPerfHandler
+        root.handlers.append(JsonlPerfHandler(perf_dir))
     root.setLevel(logging.DEBUG if verbose else logging.INFO)
 
     levels = _LIBRARY_LOGGERS_VERBOSE if verbose else _LIBRARY_LOGGERS_DEFAULT
