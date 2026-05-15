@@ -24,7 +24,7 @@ _SECRET_FIELDS = ("deepl_api_key", "google_api_key")
 
 _DEFAULT_PROVIDERS: dict[PipelineStage, str] = {
     PipelineStage.DETECT: "rtdetr-comic",
-    PipelineStage.OCR: "paddleocr-vl",
+    PipelineStage.OCR: "manga-ocr",
     PipelineStage.TRANSLATE: "deepl",
     PipelineStage.INPAINT: "aot",
     PipelineStage.RENDER: "neko-renderer",

@@ -451,8 +451,10 @@ class TestPreloadWithFallbackFallsBack:
     async def test_active_fails_fallback_loads_active_swapped(
         self, registry_with_bus, capturing_bus
     ):
-        # Use OCR stage: fallback chain is ["paddleocr-vl", "manga-ocr"],
-        # neither is in the eligibility skip list.
+        # Use OCR stage: fallback chain is ["manga-ocr", "paddleocr-vl"],
+        # neither is in the eligibility skip list. The active is set to
+        # "paddleocr-vl" so iter_role_chain yields it first regardless of
+        # FALLBACK_ORDER position.
         paddle = _FailingOCR()
         manga = _make_named_provider(OCRProvider, "manga-ocr", PipelineStage.OCR)
         registry_with_bus.register(paddle)
@@ -474,8 +476,10 @@ class TestPreloadWithFallbackAllFail:
     async def test_all_fail_returns_none_emits_error_per_attempt(
         self, registry_with_bus, capturing_bus
     ):
-        # Use OCR stage: fallback chain is ["paddleocr-vl", "manga-ocr"],
-        # neither is in the eligibility skip list.
+        # Use OCR stage: fallback chain is ["manga-ocr", "paddleocr-vl"],
+        # neither is in the eligibility skip list. The active is set to
+        # "paddleocr-vl" so iter_role_chain yields it first regardless of
+        # FALLBACK_ORDER position.
         paddle = _FailingOCR()
 
         class _AlsoFailingOCR(OCRProvider):

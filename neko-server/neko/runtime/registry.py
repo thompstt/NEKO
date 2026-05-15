@@ -22,7 +22,7 @@ ProgressCallback = Callable[[float, str], None]
 # are intentionally absent — there is nothing to fall back to.
 FALLBACK_ORDER: dict[tuple[PipelineStage, str], list[str]] = {
     (PipelineStage.DETECT, "primary"): ["rtdetr-comic", "google-vision"],
-    (PipelineStage.OCR, "primary"): ["paddleocr-vl", "manga-ocr"],
+    (PipelineStage.OCR, "primary"): ["manga-ocr", "paddleocr-vl"],
     (PipelineStage.TRANSLATE, "primary"): ["deepl", "google-translate"],
     (PipelineStage.INPAINT, "primary"): ["aot", "lama", "stability"],
 }
