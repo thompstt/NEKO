@@ -43,6 +43,12 @@ def _build_test_app(sessions, scheduler, registry, event_bus, config=None) -> Fa
         "host": "0.0.0.0",
         "port": 8080,
         "active_providers": {},
+        "ocr_region_types": ["caption"],
+        "inpaint_region_types": ["caption"],
+        "ctd_tiled": True,
+        "ctd_tile_overlap": 0,
+        "mask_cleanup_dilation_px": 32,
+        "mask_cleanup_region_types": ["bubble", "caption", "sfx"],
     })()
     return app
 

@@ -84,6 +84,8 @@ def create_app(config_path=None, env_file=None) -> FastAPI:
             network=config.network_concurrency,
             ocr_region_types=config.ocr_region_types,
             inpaint_region_types=config.inpaint_region_types,
+            mask_cleanup_region_types=config.mask_cleanup_region_types,
+            mask_cleanup_dilation_px=config.mask_cleanup_dilation_px,
         )
 
         # Provider imports
@@ -195,6 +197,8 @@ def create_app(config_path=None, env_file=None) -> FastAPI:
             downloads=download_manager,
             onnx_providers=ort_providers_ctd,
             provider_options=ctd_provider_options,
+            tiled=config.ctd_tiled,
+            tile_overlap=config.ctd_tile_overlap,
         ))
         registry.register(FontDetector(downloads=download_manager, onnx_providers=ort_providers_cpu))
         registry.register(GoogleVisionDetector())

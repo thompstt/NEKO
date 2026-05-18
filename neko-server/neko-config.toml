@@ -14,3 +14,17 @@ render = "neko-renderer"
 gpu = 1
 cpu = 4
 network = 8
+
+[detect.ctd]
+# Tiled native-resolution inference: split the page into 1024x1024 tiles,
+# segment each at training scale, fuse via max-pool. ~3.7x baseline cost
+# but recovers furigana and small bubble text that the 1024-long-side
+# resize crushes.
+tiled = true
+tile_overlap = 0  # 0 = flush tiles; raise if edge-glyph dropout shows up on real pages
+
+# Mask cleanup: after segmentation, zero any mask pixel outside the
+# dilated bbox union of matching RT-DETR regions. Strips screentone /
+# hair false positives that survive tiled inference.
+mask_cleanup_dilation_px = 32
+mask_cleanup_region_types = ["bubble", "caption", "sfx"]
