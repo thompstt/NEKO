@@ -5,12 +5,13 @@ import asyncio
 import numpy as np
 import pytest
 
-from neko.core.enums import PipelineStage
-from neko.core.models import DetectionResult, FontHints
+from neko.core.enums import PipelineStage, RegionType, BlockType
+from neko.core.models import DetectionResult, FontHints, TextRegion
 from neko.pipeline.scheduler import (
     PipelineScheduler,
     StageDependencyError,
     STAGE_ORDER,
+    _clean_segmenter_mask,
 )
 from neko.pipeline.session import SessionManager
 from neko.runtime.event_bus import EventBus
@@ -456,3 +457,163 @@ async def test_run_all_skips_completed_stages(
     # All stages present after run_all.
     for stage in STAGE_ORDER:
         assert stage in session.artifacts
+
+
+# ---------------------------------------------------------------------------
+# _clean_segmenter_mask unit tests
+# ---------------------------------------------------------------------------
+
+def _region(bbox, region_type):
+    return TextRegion(
+        bounding_box=bbox,
+        contour_points=[],
+        region_type=region_type,
+        block_type=BlockType.TEXT,
+        confidence=0.9,
+    )
+
+
+class TestCleanSegmenterMask:
+    def test_pixels_outside_bbox_union_are_zeroed(self):
+        mask = np.full((100, 100), 255, dtype=np.uint8)
+        regions = [_region((10.0, 10.0, 40.0, 40.0), RegionType.CAPTION)]
+
+        cleaned = _clean_segmenter_mask(
+            mask, regions, dilation_px=0, region_types=("caption", "sfx"),
+        )
+
+        assert cleaned[20, 20] == 255
+        assert cleaned[60, 60] == 0
+
+    def test_dilation_expands_kept_area(self):
+        mask = np.full((100, 100), 255, dtype=np.uint8)
+        regions = [_region((40.0, 40.0, 60.0, 60.0), RegionType.CAPTION)]
+
+        cleaned = _clean_segmenter_mask(
+            mask, regions, dilation_px=10, region_types=("caption", "sfx"),
+        )
+
+        assert cleaned[35, 35] == 255
+        assert cleaned[25, 25] == 0
+
+    def test_excluded_region_type_does_not_protect_pixels(self):
+        mask = np.full((100, 100), 255, dtype=np.uint8)
+        regions = [
+            _region((10.0, 10.0, 40.0, 40.0), RegionType.BUBBLE),
+            _region((60.0, 60.0, 90.0, 90.0), RegionType.CAPTION),
+        ]
+
+        cleaned = _clean_segmenter_mask(
+            mask, regions, dilation_px=0, region_types=("caption", "sfx"),
+        )
+
+        assert cleaned[20, 20] == 0
+        assert cleaned[70, 70] == 255
+
+    def test_empty_region_list_zeroes_everything(self):
+        mask = np.full((50, 50), 255, dtype=np.uint8)
+        cleaned = _clean_segmenter_mask(
+            mask, regions=[], dilation_px=8, region_types=("caption", "sfx"),
+        )
+        assert cleaned.sum() == 0
+
+    def test_no_matching_region_types_zeroes_everything(self):
+        mask = np.full((50, 50), 255, dtype=np.uint8)
+        regions = [_region((0.0, 0.0, 50.0, 50.0), RegionType.BUBBLE)]
+        cleaned = _clean_segmenter_mask(
+            mask, regions, dilation_px=0, region_types=("caption", "sfx"),
+        )
+        assert cleaned.sum() == 0
+
+
+# ---------------------------------------------------------------------------
+# Integration: scheduler wires mask cleanup through detect auxiliaries
+# ---------------------------------------------------------------------------
+
+@pytest.mark.asyncio
+async def test_detect_aux_segmenter_mask_is_cleaned_by_bbox(
+    tmp_path, event_bus,
+):
+    """End-to-end: when mask_cleanup_region_types is set, scheduler zeroes
+    mask pixels outside dilated bbox union of configured types."""
+    from neko.core.enums import ResourceType
+    from neko.providers.base import DetectorProvider, SegmenterProvider
+
+    class CaptionDetector(DetectorProvider):
+        name = "caption-detector"
+        stage = PipelineStage.DETECT
+        resource_type = ResourceType.CPU
+
+        def __init__(self):
+            self._loaded = False
+
+        async def load(self, progress_callback=None):
+            self._loaded = True
+
+        async def unload(self):
+            self._loaded = False
+
+        @property
+        def is_loaded(self):
+            return self._loaded
+
+        async def detect(self, image):
+            region = TextRegion(
+                bounding_box=(10.0, 10.0, 50.0, 50.0),
+                region_type=RegionType.CAPTION,
+                block_type=BlockType.TEXT,
+                confidence=0.9,
+            )
+            return DetectionResult(regions=[region])
+
+    class FullMaskSegmenter(SegmenterProvider):
+        name = "full-mask-segmenter"
+        stage = PipelineStage.DETECT
+        resource_type = ResourceType.CPU
+        role = "segmenter"
+
+        def __init__(self):
+            self._loaded = False
+
+        async def load(self, progress_callback=None):
+            self._loaded = True
+
+        async def unload(self):
+            self._loaded = False
+
+        @property
+        def is_loaded(self):
+            return self._loaded
+
+        async def segment(self, image):
+            return np.full((100, 100), 255, dtype=np.uint8)
+
+    registry = ProviderRegistry(event_bus)
+    detector = CaptionDetector()
+    segmenter = FullMaskSegmenter()
+    registry.register(detector)
+    await registry.set_active(PipelineStage.DETECT, "caption-detector")
+    registry.register(segmenter)
+
+    sm = SessionManager(tmp_path)
+    sched = PipelineScheduler(
+        registry,
+        sm,
+        mask_cleanup_region_types=["caption", "sfx"],
+        mask_cleanup_dilation_px=0,
+    )
+
+    session = sm.create(make_image())
+    result = await sched.run_stage(session.id, PipelineStage.DETECT)
+
+    assert isinstance(result, DetectionResult)
+    assert result.mask is not None
+    # Pixel inside the CAPTION bbox (10,10)-(50,50) should be preserved
+    assert result.mask[20, 20] == 255
+    # Pixel far outside the bbox should be zeroed
+    assert result.mask[80, 80] == 0
+
+    # Persisted artifact must reflect the same cleanup
+    persisted = sm.get(session.id).artifacts[PipelineStage.DETECT]
+    assert persisted.mask[20, 20] == 255
+    assert persisted.mask[80, 80] == 0

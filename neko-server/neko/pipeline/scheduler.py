@@ -4,6 +4,7 @@ from __future__ import annotations
 import asyncio
 import logging
 import time
+from collections.abc import Sequence
 from typing import Any, Callable
 
 import numpy as np
@@ -77,6 +78,8 @@ class PipelineScheduler:
         network: int = 8,
         ocr_region_types: list[str] | None = None,
         inpaint_region_types: list[str] | None = None,
+        mask_cleanup_region_types: list[str] | None = None,
+        mask_cleanup_dilation_px: int = 32,
     ) -> None:
         self._registry = registry
         self._sessions = sessions
@@ -87,6 +90,10 @@ class PipelineScheduler:
         }
         self._ocr_region_types = ocr_region_types or ["caption"]
         self._inpaint_region_types = inpaint_region_types or ["caption"]
+        # None = cleanup disabled. Pass an empty list to suppress all mask;
+        # pass a non-empty list to keep only mask pixels under those types.
+        self._mask_cleanup_region_types = mask_cleanup_region_types
+        self._mask_cleanup_dilation_px = mask_cleanup_dilation_px
         self._current_run_id: str | None = None
 
     # ------------------------------------------------------------------
@@ -263,6 +270,17 @@ class PipelineScheduler:
             elif isinstance(aux_result, list):
                 enriched_regions = _attach_font_hints(result.regions, aux_result)
 
+        if (
+            mask is not None
+            and self._mask_cleanup_region_types is not None
+        ):
+            mask = _clean_segmenter_mask(
+                mask,
+                enriched_regions,
+                dilation_px=self._mask_cleanup_dilation_px,
+                region_types=self._mask_cleanup_region_types,
+            )
+
         return DetectionResult(
             regions=enriched_regions,
             mask=mask,
@@ -416,6 +434,36 @@ def _attach_font_hints(
         region.model_copy(update={"font_hints": hint})
         for region, hint in zip(regions, hints)
     ]
+
+
+def _clean_segmenter_mask(
+    mask: np.ndarray,
+    regions: list[TextRegion],
+    dilation_px: int,
+    region_types: Sequence[str],
+) -> np.ndarray:
+    """Zero every mask pixel that falls outside any matching region's bbox.
+
+    ``region_types`` are matched case-insensitively against ``RegionType``
+    values. ``dilation_px`` extends each bbox outward in all directions, so
+    text the detector slightly mis-framed still survives the intersection.
+
+    Precondition: ``mask`` must be a 2-D uint8 ndarray (not None).
+    """
+    types = {t.lower() for t in region_types}
+    h, w = mask.shape
+    union = np.zeros((h, w), dtype=bool)
+    for region in regions:
+        if region.region_type.value.lower() not in types:
+            continue
+        x0, y0, x1, y1 = region.bounding_box
+        bx0 = max(0, int(x0) - dilation_px)
+        by0 = max(0, int(y0) - dilation_px)
+        bx1 = min(w, int(x1) + dilation_px)
+        by1 = min(h, int(y1) + dilation_px)
+        union[by0:by1, bx0:bx1] = True
+
+    return np.where(union, mask, np.uint8(0))
 
 
 def _stage_detail(stage: PipelineStage, result: Any) -> str:
