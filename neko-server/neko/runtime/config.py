@@ -59,6 +59,12 @@ class ServerConfig(BaseSettings):
     ocr_region_types: list[str] = ["caption"]
     inpaint_region_types: list[str] = ["caption"]
 
+    # --- CTD segmenter preferences (from [detect.ctd] in TOML) ---
+    ctd_tiled: bool = True
+    ctd_tile_overlap: int = 0
+    mask_cleanup_dilation_px: int = 32
+    mask_cleanup_region_types: list[str] = ["bubble", "caption", "sfx"]
+
     # --- Internal ---
     config_path: Path | None = None
 
@@ -110,6 +116,19 @@ class ServerConfig(BaseSettings):
         if "network" in concurrency and "network_concurrency" not in data:
             data["network_concurrency"] = concurrency["network"]
 
+        # CTD detect section
+        detect = toml_data.get("detect", {})
+        ctd = detect.get("ctd", {}) if isinstance(detect, dict) else {}
+        if isinstance(ctd, dict):
+            if "tiled" in ctd and "ctd_tiled" not in data:
+                data["ctd_tiled"] = ctd["tiled"]
+            if "tile_overlap" in ctd and "ctd_tile_overlap" not in data:
+                data["ctd_tile_overlap"] = ctd["tile_overlap"]
+            if "mask_cleanup_dilation_px" in ctd and "mask_cleanup_dilation_px" not in data:
+                data["mask_cleanup_dilation_px"] = ctd["mask_cleanup_dilation_px"]
+            if "mask_cleanup_region_types" in ctd and "mask_cleanup_region_types" not in data:
+                data["mask_cleanup_region_types"] = ctd["mask_cleanup_region_types"]
+
         # Active providers section
         providers_raw = toml_data.get("active_providers", {})
         providers: dict[PipelineStage, str] = dict(_DEFAULT_PROVIDERS)
@@ -145,6 +164,14 @@ class ServerConfig(BaseSettings):
                 "gpu": self.gpu_concurrency,
                 "cpu": self.cpu_concurrency,
                 "network": self.network_concurrency,
+            },
+            "detect": {
+                "ctd": {
+                    "tiled": self.ctd_tiled,
+                    "tile_overlap": self.ctd_tile_overlap,
+                    "mask_cleanup_dilation_px": self.mask_cleanup_dilation_px,
+                    "mask_cleanup_region_types": list(self.mask_cleanup_region_types),
+                },
             },
         }
         if self.font_path is not None:

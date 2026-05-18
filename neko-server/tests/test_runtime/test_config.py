@@ -177,6 +177,21 @@ class TestServerConfigSave:
         with pytest.raises(ValueError, match="config_path"):
             config.save()
 
+    def test_save_round_trips_ctd_section(self, tmp_path):
+        cfg_path = tmp_path / "neko-config.toml"
+        cfg = ServerConfig(config_path=cfg_path)
+        cfg.ctd_tiled = False
+        cfg.ctd_tile_overlap = 128
+        cfg.mask_cleanup_dilation_px = 16
+        cfg.mask_cleanup_region_types = ["caption", "sfx"]
+        cfg.save()
+
+        reloaded = ServerConfig(config_path=cfg_path)
+        assert reloaded.ctd_tiled is False
+        assert reloaded.ctd_tile_overlap == 128
+        assert reloaded.mask_cleanup_dilation_px == 16
+        assert reloaded.mask_cleanup_region_types == ["caption", "sfx"]
+
 
 class TestSessionsDir:
     def test_sessions_dir_default(self):
@@ -273,3 +288,44 @@ class TestPreloadStagesIsIgnored:
         import tomli
         saved = tomli.loads(toml_path.read_text())
         assert "preload_stages" not in saved
+
+
+class TestServerConfigCTDDetect:
+    def test_default_ctd_tiled_is_true(self):
+        cfg = ServerConfig()
+        assert cfg.ctd_tiled is True
+
+    def test_default_ctd_tile_overlap_is_zero(self):
+        cfg = ServerConfig()
+        assert cfg.ctd_tile_overlap == 0
+
+    def test_default_mask_cleanup_dilation_is_32(self):
+        cfg = ServerConfig()
+        assert cfg.mask_cleanup_dilation_px == 32
+
+    def test_default_mask_cleanup_region_types_is_all_three(self):
+        cfg = ServerConfig()
+        assert set(cfg.mask_cleanup_region_types) == {"bubble", "caption", "sfx"}
+
+    def test_reads_ctd_section_from_toml(self, tmp_path):
+        cfg_path = tmp_path / "neko-config.toml"
+        cfg_path.write_text(
+            "[detect.ctd]\n"
+            "tiled = false\n"
+            "tile_overlap = 128\n"
+            "mask_cleanup_dilation_px = 16\n"
+            'mask_cleanup_region_types = ["caption", "sfx"]\n'
+        )
+        cfg = ServerConfig(config_path=cfg_path)
+        assert cfg.ctd_tiled is False
+        assert cfg.ctd_tile_overlap == 128
+        assert cfg.mask_cleanup_dilation_px == 16
+        assert cfg.mask_cleanup_region_types == ["caption", "sfx"]
+
+    def test_partial_toml_keeps_other_defaults(self, tmp_path):
+        cfg_path = tmp_path / "neko-config.toml"
+        cfg_path.write_text("[detect.ctd]\ntiled = false\n")
+        cfg = ServerConfig(config_path=cfg_path)
+        assert cfg.ctd_tiled is False
+        assert cfg.ctd_tile_overlap == 0  # default
+        assert cfg.mask_cleanup_dilation_px == 32  # default
