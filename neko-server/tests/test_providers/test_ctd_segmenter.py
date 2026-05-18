@@ -10,6 +10,7 @@ from neko.providers.detection.ctd_segmenter import (
     INPUT_SIZE,
     BINARY_THRESHOLD,
     DILATION_RADIUS,
+    _tile_positions,
 )
 
 
@@ -218,3 +219,24 @@ class TestCTDSegmenterLoadWithProviderOptions:
 
         assert captured["providers"] == ["CPUExecutionProvider"]
         assert captured["provider_options"] is None
+
+
+class TestTilePositions:
+    def test_dim_smaller_than_tile_returns_origin(self):
+        # Page narrower than tile: one tile at x=0; preprocess pads the rest.
+        assert _tile_positions(dim=800, tile=1024, overlap=0) == [0]
+
+    def test_dim_equal_to_tile_returns_origin(self):
+        assert _tile_positions(dim=1024, tile=1024, overlap=0) == [0]
+
+    def test_two_tiles_no_overlap(self):
+        # 2048 = 2x1024, no overlap needed.
+        assert _tile_positions(dim=2048, tile=1024, overlap=0) == [0, 1024]
+
+    def test_nonmultiple_dim_gets_flush_tile(self):
+        # 1403 needs a flush-right tile after [0]: 1403-1024 = 379.
+        assert _tile_positions(dim=1403, tile=1024, overlap=0) == [0, 379]
+
+    def test_overlap_256_steps_768(self):
+        # 2048 page, overlap=256, step=768 -> [0, 768] then flush 1024.
+        assert _tile_positions(dim=2048, tile=1024, overlap=256) == [0, 768, 1024]

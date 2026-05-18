@@ -145,3 +145,19 @@ class CTDSegmenter(SegmenterProvider):
                 shifted[dst_y0:dst_y1, dst_x0:dst_x1] = mask[src_y0:src_y1, src_x0:src_x1]
                 output = np.maximum(output, shifted)
         return output
+
+
+def _tile_positions(dim: int, tile: int, overlap: int) -> list[int]:
+    """Return 1D tile starting positions covering ``dim`` with tiles of width
+    ``tile`` and at least ``overlap`` shared pixels between adjacent tiles.
+
+    The final tile is always flush against the far edge so the page is fully
+    covered without zero-padding bias bleeding into edge content.
+    """
+    if dim <= tile:
+        return [0]
+    step = tile - overlap
+    positions = list(range(0, dim - tile + 1, step))
+    if positions[-1] + tile < dim:
+        positions.append(dim - tile)
+    return positions
