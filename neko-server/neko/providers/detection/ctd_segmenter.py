@@ -33,11 +33,15 @@ class CTDSegmenter(SegmenterProvider):
         downloads: DownloadManager | None,
         onnx_providers: list[str] | None = None,
         provider_options: list[dict] | None = None,
+        tiled: bool = False,
+        tile_overlap: int = 0,
     ):
         self._downloads = downloads
         self._session = None
         self._onnx_providers = onnx_providers
         self._provider_options = provider_options
+        self._tiled = tiled
+        self._tile_overlap = tile_overlap
 
     async def load(self, progress_callback=None) -> None:
         import onnxruntime as ort
@@ -66,9 +70,17 @@ class CTDSegmenter(SegmenterProvider):
     async def segment(self, image: bytes) -> np.ndarray:
         async with phase("preprocess"):
             pil_img = Image.open(io.BytesIO(image)).convert("RGB")
+            input_name = self._session.get_inputs()[0].name
+
+        if self._tiled:
+            async with phase("inference"), gpu_peak():
+                prob = self._tiled_inference(pil_img, input_name)
+            async with phase("postprocess"):
+                return self._finalize_mask(prob)
+
+        async with phase("preprocess"):
             orig_w, orig_h = pil_img.size
             input_tensor, resized_h, resized_w = self._preprocess(pil_img)
-            input_name = self._session.get_inputs()[0].name
 
         async with phase("inference"), gpu_peak():
             # The model has 3 outputs (blk, seg, det); we only need 'seg' — the
@@ -78,6 +90,53 @@ class CTDSegmenter(SegmenterProvider):
 
         async with phase("postprocess"):
             return self._postprocess(seg_output, resized_h, resized_w, orig_h, orig_w)
+
+    def _tiled_inference(self, pil_img: Image.Image, input_name: str) -> np.ndarray:
+        """Run CTD on overlapping native-resolution 1024 tiles; max-pool fuse.
+
+        Returns a page-sized uint8 probability map (0..255) ready for
+        thresholding by ``_finalize_mask``.
+        """
+        page = np.array(pil_img)
+        h, w, _ = page.shape
+
+        xs = _tile_positions(w, INPUT_SIZE, self._tile_overlap)
+        ys = _tile_positions(h, INPUT_SIZE, self._tile_overlap)
+
+        # Pad the page to (last_y + INPUT_SIZE) x (last_x + INPUT_SIZE) so
+        # every tile is exactly INPUT_SIZE x INPUT_SIZE without bounds checks.
+        pad_h = max(0, ys[-1] + INPUT_SIZE - h)
+        pad_w = max(0, xs[-1] + INPUT_SIZE - w)
+        if pad_h or pad_w:
+            padded = np.zeros((h + pad_h, w + pad_w, 3), dtype=np.uint8)
+            padded[:h, :w] = page
+        else:
+            padded = page
+
+        prob = np.zeros((h, w), dtype=np.float32)
+        for y in ys:
+            for x in xs:
+                tile = padded[y : y + INPUT_SIZE, x : x + INPUT_SIZE]
+                arr = tile.astype(np.float32) / 255.0
+                tensor = np.expand_dims(arr.transpose(2, 0, 1), axis=0)
+                seg = self._session.run(["seg"], {input_name: tensor})[0][0, 0]
+                seg = np.clip(seg, 0.0, 1.0)
+                # Max-pool over overlaps: a glyph that's confident text in
+                # any one tile should win at that pixel.
+                ye = min(y + INPUT_SIZE, h)
+                xe = min(x + INPUT_SIZE, w)
+                prob[y:ye, x:xe] = np.maximum(
+                    prob[y:ye, x:xe], seg[: ye - y, : xe - x],
+                )
+
+        return (prob * 255).astype(np.uint8)
+
+    def _finalize_mask(self, prob_u8: np.ndarray) -> np.ndarray:
+        """Apply threshold + dilation to a page-sized uint8 probability map."""
+        result = np.where(prob_u8 > BINARY_THRESHOLD, np.uint8(255), np.uint8(0))
+        if DILATION_RADIUS > 0:
+            result = self._dilate(result, DILATION_RADIUS)
+        return result
 
     def _preprocess(self, pil_img: Image.Image) -> tuple[np.ndarray, int, int]:
         orig_w, orig_h = pil_img.size
@@ -116,14 +175,7 @@ class CTDSegmenter(SegmenterProvider):
         mask_img = mask_img.resize((orig_w, orig_h), Image.NEAREST)
         result = np.array(mask_img)
 
-        # Binary threshold
-        result = np.where(result > BINARY_THRESHOLD, np.uint8(255), np.uint8(0))
-
-        # Morphological dilation
-        if DILATION_RADIUS > 0:
-            result = self._dilate(result, DILATION_RADIUS)
-
-        return result
+        return self._finalize_mask(result)
 
     @staticmethod
     def _dilate(mask: np.ndarray, radius: int) -> np.ndarray:
@@ -154,6 +206,10 @@ def _tile_positions(dim: int, tile: int, overlap: int) -> list[int]:
     The final tile is always flush against the far edge so the page is fully
     covered without zero-padding bias bleeding into edge content.
     """
+    if overlap >= tile:
+        raise ValueError(
+            f"overlap ({overlap}) must be less than tile ({tile})"
+        )
     if dim <= tile:
         return [0]
     step = tile - overlap

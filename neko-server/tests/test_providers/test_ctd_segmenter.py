@@ -240,3 +240,96 @@ class TestTilePositions:
     def test_overlap_256_steps_768(self):
         # 2048 page, overlap=256, step=768 -> [0, 768] then flush 1024.
         assert _tile_positions(dim=2048, tile=1024, overlap=256) == [0, 768, 1024]
+
+    def test_overlap_at_or_above_tile_raises(self):
+        with pytest.raises(ValueError, match="overlap"):
+            _tile_positions(dim=2048, tile=1024, overlap=1024)
+        with pytest.raises(ValueError, match="overlap"):
+            _tile_positions(dim=2048, tile=1024, overlap=2000)
+
+
+import io
+
+from PIL import Image as _PILImage
+
+
+class _TiledFakeSession:
+    """ORT session stub that returns a known seg map per tile call.
+
+    Each call to ``run`` returns a 1024x1024 seg array where the center
+    240x240 region is 1.0 (above threshold) and the rest is 0.0 — so the
+    composited page mask should show one bright square per tile placement.
+    """
+
+    class _IO:
+        def __init__(self, name):
+            self.name = name
+
+    def __init__(self):
+        self.calls = 0
+
+    def get_inputs(self):
+        return [self._IO("images")]
+
+    def get_outputs(self):
+        return [self._IO(n) for n in ("blk", "seg", "det")]
+
+    def run(self, output_names, feed):
+        self.calls += 1
+        import numpy as np
+        seg = np.zeros((1, 1, 1024, 1024), dtype=np.float32)
+        seg[0, 0, 392:632, 392:632] = 1.0  # center 240x240
+        return [seg]
+
+
+class TestCTDSegmenterTiledMode:
+    @pytest.mark.asyncio
+    async def test_tiled_runs_one_inference_per_tile(self):
+        seg = CTDSegmenter(downloads=None, tiled=True, tile_overlap=0)
+        fake = _TiledFakeSession()
+        seg._session = fake
+
+        # 1403x2048 page -> _tile_positions gives 2 columns x 2 rows = 4 tiles
+        img = _PILImage.new("RGB", (1403, 2048), color=(0, 0, 0))
+        buf = io.BytesIO()
+        img.save(buf, format="PNG")
+
+        mask = await seg.segment(buf.getvalue())
+
+        assert fake.calls == 4
+        assert mask.shape == (2048, 1403)
+        assert mask.dtype == np.uint8
+
+    @pytest.mark.asyncio
+    async def test_tiled_mask_has_pixels_in_each_tile_center(self):
+        seg = CTDSegmenter(downloads=None, tiled=True, tile_overlap=0)
+        seg._session = _TiledFakeSession()
+
+        img = _PILImage.new("RGB", (1403, 2048), color=(0, 0, 0))
+        buf = io.BytesIO()
+        img.save(buf, format="PNG")
+
+        mask = await seg.segment(buf.getvalue())
+
+        # Tile positions: x in [0, 379], y in [0, 1024]. Each tile's center
+        # (392..632 inside the tile) projects to known page coordinates.
+        # Verify the page-mask is non-zero at each projected center.
+        assert mask[392 + 100, 392 + 100] == 255       # tile (0,0)
+        assert mask[392 + 100, 379 + 392 + 100] == 255  # tile (1,0)
+        assert mask[1024 + 392 + 100, 392 + 100] == 255  # tile (0,1)
+        # tile (1,1) is at (379, 1024); its center projects to (771, 1416).
+        assert mask[1024 + 392 + 100, 379 + 392 + 100] == 255
+
+    @pytest.mark.asyncio
+    async def test_tiled_off_calls_session_once(self):
+        seg = CTDSegmenter(downloads=None, tiled=False)
+        fake = _TiledFakeSession()
+        seg._session = fake
+
+        img = _PILImage.new("RGB", (1403, 2048), color=(0, 0, 0))
+        buf = io.BytesIO()
+        img.save(buf, format="PNG")
+
+        await seg.segment(buf.getvalue())
+
+        assert fake.calls == 1
