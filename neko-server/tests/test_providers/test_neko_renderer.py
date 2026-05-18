@@ -47,7 +47,7 @@ class TestNekoRendererLoad:
         r = NekoRenderer(font_path=None)
         await r.load()
         assert r.is_loaded
-        assert "assets/fonts/Bangers-Regular.ttf" in r._resolved_font_path.as_posix()
+        assert "assets/fonts/ComicNeue-Regular.ttf" in r._resolved_font_path.as_posix()
 
     @pytest.mark.asyncio
     async def test_load_uses_override_font_path(self, tmp_path):

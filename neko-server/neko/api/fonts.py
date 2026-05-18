@@ -30,11 +30,12 @@ def _scan_fonts() -> dict[str, str]:
 
 
 def resolve_font_path(family: str | None) -> Path:
-    """Return the Path for a font family name, falling back to Bangers."""
+    """Return the Path for a font family name, falling back to Comic Neue
+    (matches the client preview default in TextLayer.tsx)."""
     families = _scan_fonts()
     if family and family in families:
         return _FONT_DIR / families[family]
-    return _FONT_DIR / "Bangers-Regular.ttf"
+    return _FONT_DIR / "ComicNeue-Regular.ttf"
 
 
 @fonts_router.get("/fonts")

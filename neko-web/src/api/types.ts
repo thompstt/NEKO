@@ -28,6 +28,9 @@ export interface FontHints {
   angle: number;
 }
 
+export type RoutingStage = "ocr" | "translate" | "inpaint";
+export type RegionRouting = Partial<Record<RoutingStage, boolean>>;
+
 export interface TextRegion {
   boundingBox: [number, number, number, number];
   contourPoints: [number, number][];
@@ -35,6 +38,8 @@ export interface TextRegion {
   blockType: BlockType;
   confidence: number;
   fontHints: FontHints | null;
+  // Partial per-region routing override. Missing key falls back to type defaults.
+  routing?: RegionRouting | null;
 }
 
 export interface RecognizedText {
@@ -102,11 +107,15 @@ export interface ConfigResponse {
   activeProviders: Record<string, string>;
   host: string;
   port: number;
+  ocrRegionTypes: string[];
+  translateRegionTypes: string[];
+  inpaintRegionTypes: string[];
 }
 
 export interface ProviderInfo {
   name: string;
   stage: PipelineStage;
+  role: string;
   resourceType: ResourceType;
   status: ProviderStatus;
   loadProgress: number | null;
@@ -159,6 +168,8 @@ export interface TextOverride {
   fontSize?: number;
   fontWeight?: string;
   fontColor?: string;
+  strokeColor?: string;
+  strokeWidth?: number;
   alignment?: "left" | "center" | "right";
   lineSpacing?: number;
   offsetX?: number;

@@ -83,6 +83,7 @@ def create_app(config_path=None, env_file=None) -> FastAPI:
             cpu=config.cpu_concurrency,
             network=config.network_concurrency,
             ocr_region_types=config.ocr_region_types,
+            translate_region_types=config.translate_region_types,
             inpaint_region_types=config.inpaint_region_types,
         )
 

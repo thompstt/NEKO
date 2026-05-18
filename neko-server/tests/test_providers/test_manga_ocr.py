@@ -94,9 +94,11 @@ class TestShouldOcr:
         r = _region(region_type=RegionType.CAPTION, block_type=BlockType.TEXT)
         assert self.p._should_ocr(r)
 
-    def test_sfx_is_skipped(self):
+    def test_sfx_text_is_accepted(self):
+        # Region-type routing is the scheduler's responsibility; the provider
+        # only filters by block_type.
         r = _region(region_type=RegionType.SFX, block_type=BlockType.TEXT)
-        assert not self.p._should_ocr(r)
+        assert self.p._should_ocr(r)
 
     def test_non_text_block_is_skipped(self):
         r = _region(region_type=RegionType.BUBBLE, block_type=BlockType.PICTURE)
@@ -209,15 +211,17 @@ class TestRecognize:
         assert results[0].confidence == 1.0
 
     @pytest.mark.asyncio
-    async def test_empty_for_sfx_region(self):
-        p = _make_loaded_provider()
+    async def test_sfx_region_is_recognized(self):
+        # Scheduler decides whether SFX reaches the provider; if it does,
+        # the provider must OCR it like any other text block.
+        p = _make_loaded_provider(canned_text="ドカン")
         image = _png_bytes()
         region = _region(region_type=RegionType.SFX, block_type=BlockType.TEXT)
         results = await p.recognize(image, [region])
 
         assert len(results) == 1
-        assert results[0].text == ""
-        assert results[0].confidence == 0.0
+        assert results[0].text == "ドカン"
+        assert results[0].confidence == 1.0
 
     @pytest.mark.asyncio
     async def test_collapses_inter_character_spaces(self):
@@ -258,19 +262,23 @@ class TestRecognize:
         assert results[0].confidence == 0.0
 
     @pytest.mark.asyncio
-    async def test_multiple_regions_preserves_order_and_filtering(self):
+    async def test_multiple_regions_preserves_order_and_block_filtering(self):
+        # Provider OCRs every TEXT block regardless of region_type; only
+        # non-TEXT blocks (e.g. PICTURE) are skipped at the provider level.
         p = _make_loaded_provider(canned_text="hi")
         image = _png_bytes()
         regions = [
             _region(region_type=RegionType.BUBBLE, block_type=BlockType.TEXT),
             _region(region_type=RegionType.SFX, block_type=BlockType.TEXT),
+            _region(region_type=RegionType.BUBBLE, block_type=BlockType.PICTURE),
             _region(region_type=RegionType.CAPTION, block_type=BlockType.TEXT),
         ]
         results = await p.recognize(image, regions)
-        assert len(results) == 3
+        assert len(results) == 4
         assert results[0].text == "hi"
-        assert results[1].text == ""  # SFX
-        assert results[2].text == "hi"
+        assert results[1].text == "hi"  # SFX TEXT is no longer skipped
+        assert results[2].text == ""    # non-TEXT block stays skipped
+        assert results[3].text == "hi"
 
 
 # ---------------------------------------------------------------------------

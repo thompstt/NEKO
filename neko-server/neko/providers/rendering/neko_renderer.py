@@ -18,8 +18,6 @@ class NekoRenderer(RendererProvider):
     stage = PipelineStage.RENDER
     resource_type = ResourceType.CPU
 
-    DEFAULT_STROKE_WIDTH = 2
-
     def __init__(self, font_path: str | None = None) -> None:
         self._font_path = font_path
         self._resolved_font_path: Path | None = None
@@ -29,7 +27,8 @@ class NekoRenderer(RendererProvider):
         if self._font_path:
             path = Path(self._font_path).expanduser()
         else:
-            ref = files("neko") / "assets" / "fonts" / "Bangers-Regular.ttf"
+            # Match the client preview default in TextLayer.tsx / fonts.ts.
+            ref = files("neko") / "assets" / "fonts" / "ComicNeue-Regular.ttf"
             path = Path(str(ref))
         if not path.is_file():
             raise RuntimeError(f"Font file not found: {path}")
@@ -93,7 +92,10 @@ class NekoRenderer(RendererProvider):
                 if override and override.alignment:
                     alignment = override.alignment
 
-                line_spacing_val = hints.line_spacing if hints else 1.1
+                if hints and hints.direction != "vertical":
+                    line_spacing_val = hints.line_spacing
+                else:
+                    line_spacing_val = 1.1
                 if override and override.line_spacing is not None:
                     line_spacing_val = override.line_spacing
 
@@ -113,16 +115,21 @@ class NekoRenderer(RendererProvider):
 
                 if override and override.font_color:
                     text_color = _hex_to_rgb(override.font_color)
-                elif hints:
-                    text_color = tuple(hints.text_color)
                 else:
                     text_color = (0, 0, 0)
 
-                if hints and hints.stroke_width > 0:
-                    stroke_width = int(hints.stroke_width)
-                else:
-                    stroke_width = self.DEFAULT_STROKE_WIDTH
-                stroke_fill = tuple(hints.stroke_color) if hints else (255, 255, 255)
+                # Mirror the client default in TextLayer.tsx: stroke is
+                # proportional to the fitted font size. Detected hints values
+                # (stroke_width / stroke_color) are sampled from the page and
+                # often surprise the user, so we only use them via an explicit
+                # override.
+                stroke_width = max(1, int(round(fit.font_size * 0.08)))
+                stroke_fill = (255, 255, 255)
+
+                if override and override.stroke_color:
+                    stroke_fill = _hex_to_rgb(override.stroke_color)
+                if override and override.stroke_width is not None:
+                    stroke_width = max(0, int(round(override.stroke_width)))
 
                 for line in fit.lines:
                     left, _, right, _ = font.getbbox(line)

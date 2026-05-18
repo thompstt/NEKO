@@ -5,25 +5,26 @@ import { useWorkspaceStore } from "../../stores/workspaceStore";
 import { usePipelineStore } from "../../stores/pipelineStore";
 import { api } from "../../api/client";
 import { libraryDb } from "../../db/libraryDb";
-import type { TextRegion, DetectionResponse, TranslatedText, TranslationResponse } from "../../api/types";
+import type { TextRegion, TranslatedText, TranslationResponse } from "../../api/types";
 import RegionOverlay from "./RegionOverlay";
 import TextLayer from "./TextLayer";
 import { useEditorStore } from "../../stores/editorStore";
 
 interface Props {
   pageId: string;
+  regions: TextRegion[];
   onRegionSelect: (index: number | null, regions: TextRegion[]) => void;
   onRegionsChange: (regions: TextRegion[]) => void;
 }
 
-export default function Canvas({ pageId, onRegionSelect, onRegionsChange }: Props) {
+export default function Canvas({ pageId, regions, onRegionSelect, onRegionsChange }: Props) {
   const containerRef = useRef<HTMLDivElement>(null);
   const stageRef = useRef<Konva.Stage>(null);
+  const fitScaleRef = useRef(1);
   const [containerSize, setContainerSize] = useState({ width: 800, height: 600 });
   const [image, setImage] = useState<HTMLImageElement | null>(null);
   const [maskImage, setMaskImage] = useState<HTMLImageElement | null>(null);
   const [inpaintImage, setInpaintImage] = useState<HTMLImageElement | null>(null);
-  const [regions, setRegions] = useState<TextRegion[]>([]);
   const [translations, setTranslations] = useState<TranslatedText[]>([]);
   const [drawStart, setDrawStart] = useState<{ x: number; y: number } | null>(null);
   const [drawRect, setDrawRect] = useState<{ x: number; y: number; w: number; h: number } | null>(null);
@@ -32,6 +33,8 @@ export default function Canvas({ pageId, onRegionSelect, onRegionsChange }: Prop
   const position = useWorkspaceStore((s) => s.position);
   const selectedIdx = useWorkspaceStore((s) => s.selectedRegionIndex);
   const drawMode = useWorkspaceStore((s) => s.drawMode);
+  const fitRequestId = useWorkspaceStore((s) => s.fitRequestId);
+  const regionFilter = useWorkspaceStore((s) => s.regionFilter);
   const { setScale, setPosition, selectRegion } = useWorkspaceStore();
   const completed = usePipelineStore((s) => s.completedStages);
   const layerVisible = useEditorStore((s) => s.layers);
@@ -41,9 +44,7 @@ export default function Canvas({ pageId, onRegionSelect, onRegionsChange }: Prop
     setImage(null);
     setMaskImage(null);
     setInpaintImage(null);
-    setRegions([]);
     setTranslations([]);
-    onRegionsChange([]);
     selectRegion(null);
   }, [pageId]);
 
@@ -63,61 +64,89 @@ export default function Canvas({ pageId, onRegionSelect, onRegionsChange }: Prop
 
   // Load original image from IndexedDB
   useEffect(() => {
+    let url: string | null = null;
+    let cancelled = false;
     (async () => {
       const db = await libraryDb();
       const allPages = await db.getAll("pages");
       const match = allPages.find((p) => p.serverPageId === pageId);
-      if (match?.originalBlob) {
-        const img = new window.Image();
-        img.src = URL.createObjectURL(match.originalBlob);
-        img.onload = () => setImage(img);
-      }
+      if (cancelled || !match?.originalBlob) return;
+      url = URL.createObjectURL(match.originalBlob);
+      const img = new window.Image();
+      img.src = url;
+      img.onload = () => { if (!cancelled) setImage(img); };
     })();
+    return () => {
+      cancelled = true;
+      if (url) URL.revokeObjectURL(url);
+    };
   }, [pageId]);
 
-  // Load artifacts when stages complete
+  const hasDetect = completed.has("detect");
+  const hasTranslate = completed.has("translate");
+  const hasInpaint = completed.has("inpaint");
+  const detectVersion = usePipelineStore((s) => s.stageVersions.detect);
+  const translateVersion = usePipelineStore((s) => s.stageVersions.translate);
+  const inpaintVersion = usePipelineStore((s) => s.stageVersions.inpaint);
+
+  // Detect: mask blob (regions list is owned by WorkspaceView). Re-fetches on detect re-run.
   useEffect(() => {
-    if (completed.has("detect")) {
-      api.getArtifactJson<DetectionResponse>(pageId, "detect").then((d) => {
-        setRegions(d.regions);
-        onRegionsChange(d.regions);
-      }).catch(() => {});
+    if (!hasDetect) { setMaskImage(null); return; }
+    let url: string | null = null;
+    let cancelled = false;
+    api.getMask(pageId).then((blob) => {
+      if (cancelled) return;
+      url = URL.createObjectURL(blob);
+      const img = new window.Image();
+      img.src = url;
+      img.onload = () => { if (!cancelled) setMaskImage(img); };
+    }).catch(() => {});
+    return () => {
+      cancelled = true;
+      if (url) URL.revokeObjectURL(url);
+    };
+  }, [pageId, hasDetect, detectVersion]);
 
-      api.getMask(pageId).then((blob) => {
-        const img = new window.Image();
-        img.src = URL.createObjectURL(blob);
-        img.onload = () => setMaskImage(img);
-      }).catch(() => {});
-    }
-    if (completed.has("translate")) {
-      api.getArtifactJson<TranslationResponse>(pageId, "translate").then((d) => {
-        setTranslations(d.translations);
-      }).catch(() => {});
-    }
-    if (completed.has("inpaint")) {
-      api.getArtifactBlob(pageId, "inpaint").then((blob) => {
-        const img = new window.Image();
-        img.onload = () => setInpaintImage(img);
-        img.src = URL.createObjectURL(blob);
-      }).catch(() => {});
-    }
-    if (completed.has("render")) {
-      // render artifact reserved for future render layer
-    }
-  }, [pageId, completed, onRegionsChange]);
+  // Translate: translations JSON. Re-fetches on translate re-run.
+  useEffect(() => {
+    if (!hasTranslate) { setTranslations([]); return; }
+    let cancelled = false;
+    api.getArtifactJson<TranslationResponse>(pageId, "translate").then((d) => {
+      if (!cancelled) setTranslations(d.translations);
+    }).catch(() => {});
+    return () => { cancelled = true; };
+  }, [pageId, hasTranslate, translateVersion]);
 
-  // Fit to viewport
+  // Inpaint: cleaned image blob. Re-fetches on inpaint re-run.
+  useEffect(() => {
+    if (!hasInpaint) { setInpaintImage(null); return; }
+    let url: string | null = null;
+    let cancelled = false;
+    api.getArtifactBlob(pageId, "inpaint").then((blob) => {
+      if (cancelled) return;
+      url = URL.createObjectURL(blob);
+      const img = new window.Image();
+      img.onload = () => { if (!cancelled) setInpaintImage(img); };
+      img.src = url;
+    }).catch(() => {});
+    return () => {
+      cancelled = true;
+      if (url) URL.revokeObjectURL(url);
+    };
+  }, [pageId, hasInpaint, inpaintVersion]);
+
+  // Fit vertically — match image height to viewport height (cap at 1× so we don't upscale).
+  // Re-runs when fitRequestId bumps (Reset Zoom button).
   useEffect(() => {
     if (!image) return;
-    const scaleX = containerSize.width / image.width;
-    const scaleY = containerSize.height / image.height;
-    const fitScale = Math.min(scaleX, scaleY, 1);
+    const fitScale = Math.min(containerSize.height / image.height, 1);
+    fitScaleRef.current = fitScale;
     setScale(fitScale);
     setPosition({
       x: (containerSize.width - image.width * fitScale) / 2,
       y: (containerSize.height - image.height * fitScale) / 2,
     });
-  }, [image, containerSize, setScale, setPosition]);
+  }, [image, containerSize, fitRequestId, setScale, setPosition]);
 
   const handleWheel = useCallback((e: Konva.KonvaEventObject<WheelEvent>) => {
     e.evt.preventDefault();
@@ -126,7 +155,7 @@ export default function Canvas({ pageId, onRegionSelect, onRegionsChange }: Prop
     const pointer = stage.getPointerPosition()!;
     const oldScale = scale;
     const newScale = e.evt.deltaY < 0 ? oldScale * 1.1 : oldScale / 1.1;
-    const clampedScale = Math.max(0.1, Math.min(5, newScale));
+    const clampedScale = Math.max(fitScaleRef.current, Math.min(5, newScale));
     setScale(clampedScale);
     setPosition({
       x: pointer.x - (pointer.x - position.x) * (clampedScale / oldScale),
@@ -159,6 +188,16 @@ export default function Canvas({ pageId, onRegionSelect, onRegionsChange }: Prop
     });
   }, [drawStart, image, screenToImg]);
 
+  const handleStageClick = useCallback((e: Konva.KonvaEventObject<MouseEvent | TouchEvent>) => {
+    if (drawMode) return;
+    if (e.target === e.target.getStage()) selectRegion(null);
+  }, [drawMode, selectRegion]);
+
+  const handleRegionSelect = useCallback((idx: number) => {
+    selectRegion(idx);
+    onRegionSelect(idx, regions);
+  }, [selectRegion, onRegionSelect, regions]);
+
   const handleMouseUp = useCallback(() => {
     if (!drawStart || !image) { setDrawStart(null); setDrawRect(null); return; }
     const stage = stageRef.current!;
@@ -179,7 +218,6 @@ export default function Canvas({ pageId, onRegionSelect, onRegionsChange }: Prop
         fontHints: null,
       };
       const updated = [...regions, newRegion];
-      setRegions(updated);
       onRegionsChange(updated);
       selectRegion(updated.length - 1);
     }
@@ -203,39 +241,49 @@ export default function Canvas({ pageId, onRegionSelect, onRegionsChange }: Prop
         onMouseDown={handleMouseDown}
         onMouseMove={handleMouseMove}
         onMouseUp={handleMouseUp}
+        onClick={handleStageClick}
+        onTap={handleStageClick}
       >
         <Layer>
           {/* Original image layer */}
-          {layerVisible.original && image && <KImage image={image} />}
+          {layerVisible.original && image && <KImage image={image} listening={false} />}
           {/* Inpaint layer */}
           {layerVisible.inpaint && inpaintImage && image && (
-            <KImage image={inpaintImage} width={image.width} height={image.height} />
+            <KImage image={inpaintImage} width={image.width} height={image.height} listening={false} />
           )}
           {/* Mask layer */}
           {layerVisible.mask && maskImage && image && (
-            <KImage image={maskImage} width={image.width} height={image.height} opacity={0.3} />
+            <KImage image={maskImage} width={image.width} height={image.height} opacity={0.3} listening={false} />
           )}
         </Layer>
         <Layer>
           {/* Detection layer - bounding boxes */}
-          {layerVisible.detection && image && regions.map((r, i) => (
-            <RegionOverlay
-              key={i}
-              region={r}
-              index={i}
-              selected={selectedIdx === i}
-              onSelect={(idx) => { selectRegion(idx); onRegionSelect(idx, regions); }}
-              imageWidth={image.width}
-              imageHeight={image.height}
-            />
-          ))}
+          {layerVisible.detection && image && regions.map((r, i) => {
+            const typeOk = regionFilter[r.regionType];
+            const confOk = r.confidence >= regionFilter.minConfidence;
+            if (!typeOk || !confOk) return null;
+            return (
+              <RegionOverlay
+                key={i}
+                region={r}
+                index={i}
+                selected={selectedIdx === i}
+                onSelect={handleRegionSelect}
+                imageWidth={image.width}
+                imageHeight={image.height}
+              />
+            );
+          })}
           {/* Draw mode rect */}
           {drawRect && (
             <Rect x={drawRect.x} y={drawRect.y} width={drawRect.w} height={drawRect.h}
               stroke="#3b82f6" strokeWidth={2} dash={[4, 4]} />
           )}
         </Layer>
-        <Layer>
+        {/* pixelRatio=1 keeps text rasterized at image-pixel scale so it
+            matches the underlying bitmap when zoomed, instead of being
+            re-sharpened by devicePixelRatio on each frame. */}
+        <Layer pixelRatio={1}>
           {/* Text layer */}
           {layerVisible.text && image && translations.length > 0 && (
             <TextLayer

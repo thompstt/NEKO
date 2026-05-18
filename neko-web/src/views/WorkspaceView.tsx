@@ -7,7 +7,8 @@ import { useWorkspaceStore } from "../stores/workspaceStore";
 import { useEditorStore } from "../stores/editorStore";
 import { loadAllFonts } from "../fonts";
 import { EventStream } from "../api/eventStream";
-import type { ServerEvent, PipelineStage, TextRegion } from "../api/types";
+import type { ServerEvent, PipelineStage, TextRegion, DetectionResponse } from "../api/types";
+import { useToastStore } from "../stores/toastStore";
 import PipelineToolbar from "../components/workspace/PipelineToolbar";
 import PageListSidebar from "../components/workspace/PageListSidebar";
 import Canvas from "../components/workspace/Canvas";
@@ -36,6 +37,36 @@ export default function WorkspaceView() {
   const selectedIdx = useWorkspaceStore((s) => s.selectedRegionIndex);
   const selectRegion = useWorkspaceStore((s) => s.selectRegion);
   const [regions, setRegions] = useState<TextRegion[]>([]);
+  const toast = useToastStore((s) => s.show);
+
+  const completed = usePipelineStore((s) => s.completedStages);
+  const hasDetect = completed.has("detect");
+  const detectVersion = usePipelineStore((s) => s.stageVersions.detect);
+
+  // Load detect regions when the stage completes (lifted from Canvas so RegionEditor & Canvas share one source of truth).
+  // Re-fetches on every detect re-run via detectVersion bump.
+  useEffect(() => {
+    if (!pageId || !hasDetect) {
+      setRegions([]);
+      return;
+    }
+    let cancelled = false;
+    api.getArtifactJson<DetectionResponse>(pageId, "detect").then((d) => {
+      if (!cancelled) setRegions(d.regions);
+    }).catch(() => {});
+    return () => { cancelled = true; };
+  }, [pageId, hasDetect, detectVersion]);
+
+  // Update state + persist to server. Used by draw (Canvas) and delete/type-change (RegionEditor).
+  const persistRegions = useCallback(async (next: TextRegion[]) => {
+    setRegions(next);
+    if (!pageId) return;
+    try {
+      await api.updateRegions(pageId, next);
+    } catch (err) {
+      toast(`Failed to save regions: ${(err as Error).message}`, "error");
+    }
+  }, [pageId, toast]);
 
   const stageFns: Record<string, (id: string) => Promise<{ loading: boolean; model?: string }>> = {
     detect: api.detect, ocr: api.ocr, translate: api.translate,
@@ -140,11 +171,11 @@ export default function WorkspaceView() {
   useEffect(() => {
     if (!pageId || !editorDirty) return;
     const timer = setTimeout(() => {
-      const overrides = Object.values(useEditorStore.getState().overrides);
-      const layers = useEditorStore.getState().layers;
+      const state = useEditorStore.getState();
+      const overrides = Object.values(state.overrides);
       api.patchEdits(pageId, {
         textOverrides: overrides,
-        layerVisibility: layers as Record<string, boolean>,
+        layerVisibility: state.layers as Record<string, boolean>,
       }).then(() => editorClearDirty()).catch(() => {});
     }, 3000);
     return () => clearTimeout(timer);
@@ -184,11 +215,12 @@ export default function WorkspaceView() {
               <span className="ml-2">Ctrl+Shift+Z</span> Redo
             </div>
           </div>
-          <div className="flex-1 overflow-hidden bg-neutral-950">
+          <div className="flex-1 overflow-hidden bg-neutral-800">
             <Canvas
               pageId={pageId}
+              regions={regions}
               onRegionSelect={(idx) => useWorkspaceStore.getState().selectRegion(idx)}
-              onRegionsChange={setRegions}
+              onRegionsChange={persistRegions}
             />
           </div>
         </div>
@@ -200,14 +232,11 @@ export default function WorkspaceView() {
                 pageId={pageId}
                 regionIndex={selectedIdx}
                 regions={regions}
-                onRegionsChange={setRegions}
+                onRegionsChange={persistRegions}
                 onClose={() => selectRegion(null)}
               />
             ) : (
-              <DetectionTuningPanel
-                regions={regions}
-                onFilter={() => {}}
-              />
+              <DetectionTuningPanel regions={regions} />
             )}
           </div>
         </div>

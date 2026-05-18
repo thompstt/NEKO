@@ -235,6 +235,30 @@ class SessionManager:
         if session_dir.exists():
             shutil.rmtree(session_dir)
 
+    async def clear_artifacts(self, page_id: str) -> None:
+        """Drop all stage artifacts and persisted edits for a page.
+
+        The source image and session itself are preserved so the user can
+        re-run the pipeline from scratch without re-uploading.
+
+        Raises:
+            KeyError: if session does not exist.
+        """
+        session = self.get(page_id)
+        async with self._lock_for(page_id):
+            session.artifacts.clear()
+            session_dir = self._session_dir(page_id)
+            for name in (
+                "detect.json", "detect_mask.npy",
+                "ocr.json", "translate.json",
+                "inpaint.png", "render.png",
+                "edits.json",
+            ):
+                target = session_dir / name
+                if target.exists():
+                    target.unlink()
+            self._write_manifest(session, session_dir)
+
     def list(self) -> list[PageSummary]:
         return [
             PageSummary(

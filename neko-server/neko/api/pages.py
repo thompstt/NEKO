@@ -56,6 +56,15 @@ async def delete_page(page_id: str, sessions: SessionManager = Depends(get_sessi
         raise HTTPException(status_code=404, detail=f"Page '{page_id}' not found")
 
 
+@pages_router.delete("/{page_id}/artifacts", status_code=status.HTTP_204_NO_CONTENT)
+async def reset_artifacts(page_id: str, sessions: SessionManager = Depends(get_sessions)):
+    """Clear all pipeline artifacts for a page while preserving the source image."""
+    try:
+        await sessions.clear_artifacts(page_id)
+    except KeyError:
+        raise HTTPException(status_code=404, detail=f"Page '{page_id}' not found")
+
+
 @pages_router.post("/{page_id}/save")
 async def save_page(
     page_id: str,
@@ -160,7 +169,11 @@ async def update_regions(
     request: Request,
     sessions: SessionManager = Depends(get_sessions),
 ):
-    """Push client-side manual regions into the session's detection result."""
+    """Replace the session's detection regions with the client-supplied list.
+
+    Preserves the mask (clients never send mask data) and merges metadata.
+    PUT semantics: the body is the new full state, not a delta.
+    """
     try:
         session = sessions.get(page_id)
     except KeyError:
@@ -172,20 +185,16 @@ async def update_regions(
     regions = [TextRegion(**r) for r in raw_regions]
 
     existing = session.artifacts.get(PipelineStage.DETECT)
-    if existing is not None:
-        merged = DetectionResult(
-            regions=list(existing.regions) + regions,
-            mask=existing.mask,
-            metadata={**existing.metadata, "manual_count": len(regions)},
-        )
-    else:
-        merged = DetectionResult(
-            regions=regions,
-            mask=None,
-            metadata={"manual_count": len(regions)},
-        )
+    mask = existing.mask if existing is not None else None
+    base_meta = dict(existing.metadata) if existing is not None else {}
 
-    await sessions.persist_stage(page_id, PipelineStage.DETECT, merged)
+    replaced = DetectionResult(
+        regions=regions,
+        mask=mask,
+        metadata={**base_meta, "manual_count": len(regions)},
+    )
+
+    await sessions.persist_stage(page_id, PipelineStage.DETECT, replaced)
     return {"count": len(regions)}
 
 
@@ -233,35 +242,3 @@ async def patch_edits(
 
     sessions.save_edits(page_id, existing)
     return existing.model_dump()
-
-
-@pages_router.post("/{page_id}/finalize")
-async def finalize_page(
-    page_id: str,
-    request: Request,
-    sessions: SessionManager = Depends(get_sessions),
-):
-    """Re-render using text overrides and return the composite PNG."""
-    try:
-        session = sessions.get(page_id)
-    except KeyError:
-        raise HTTPException(status_code=404, detail=f"Page '{page_id}' not found")
-
-    if PipelineStage.TRANSLATE not in session.artifacts:
-        raise HTTPException(status_code=409, detail="Translate stage not completed")
-
-    edits = sessions.load_edits(page_id)
-    overrides = edits.text_overrides if edits else []
-
-    registry = request.app.state.registry
-    renderer = registry.get(PipelineStage.RENDER)
-    if renderer is None or not renderer.is_loaded:
-        raise HTTPException(status_code=503, detail="Renderer not loaded")
-
-    image = session.cleaned_image or session.image
-    translations = session.translated_texts or []
-
-    result = await renderer.render(image, translations, overrides=overrides)
-
-    await sessions.persist_stage(page_id, PipelineStage.RENDER, result)
-    return Response(content=result, media_type="image/png")

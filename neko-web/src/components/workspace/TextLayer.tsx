@@ -1,6 +1,7 @@
 import { Text } from "react-konva";
 import type { TranslatedText } from "../../api/types";
 import { useEditorStore } from "../../stores/editorStore";
+import { fitFontSize } from "./fitText";
 
 interface Props {
   translations: TranslatedText[];
@@ -32,17 +33,32 @@ export default function TextLayer({ translations, imageWidth, imageHeight, onSel
         const ph = (y1 - y0) * sy;
 
         const fontFamily = override?.fontFamily ?? "Comic Neue";
-        const fontSize = override?.fontSize ?? (region.fontHints?.fontSize
-          ? Math.round(region.fontHints.fontSize * 0.7)
-          : 14);
         const fontStyle = override?.fontWeight ?? "normal";
-        const fill = override?.fontColor ?? (region.fontHints
-          ? `rgb(${region.fontHints.textColor.join(",")})`
-          : "#000000");
+        const fill = override?.fontColor ?? "#000000";
+        const stroke = override?.strokeColor ?? "#ffffff";
         const align = override?.alignment ?? "center";
-        const lineHeight = override?.lineSpacing ?? region.fontHints?.lineSpacing ?? 1.1;
+
+        // Mirrors the server-side fit in neko/providers/rendering/_layout.py.
+        const isVertical = region.fontHints?.direction === "vertical";
+        const lineHeight = override?.lineSpacing
+          ?? (isVertical ? 1.1 : region.fontHints?.lineSpacing ?? 1.1);
 
         const pad = Math.max(2, Math.min(pw, ph) * 0.05);
+        const innerW = Math.max(1, pw - pad * 2);
+        const innerH = Math.max(1, ph - pad * 2);
+        const ceiling = !isVertical && region.fontHints?.fontSize
+          ? region.fontHints.fontSize * 0.7
+          : ph * 0.35;
+        const fontSize = override?.fontSize
+          ?? fitFontSize(text, innerW, innerH, fontFamily, lineHeight, ceiling);
+
+        // Logical "visible halo width" the user enters in the panel. PIL's
+        // stroke_width on the server is naturally outside-only, so this value
+        // == visible halo there. Konva's stroke is centered on the glyph edge
+        // and fillAfterStrokeEnabled covers the inner half, so we need to
+        // double the value passed to Konva for the visible halo to match.
+        const logicalStrokeWidth = override?.strokeWidth ?? Math.max(1, fontSize * 0.08);
+        const konvaStrokeWidth = logicalStrokeWidth * 2;
 
         return (
           <Text
@@ -56,6 +72,9 @@ export default function TextLayer({ translations, imageWidth, imageHeight, onSel
             fontSize={fontSize}
             fontStyle={fontStyle}
             fill={fill}
+            stroke={stroke}
+            strokeWidth={konvaStrokeWidth}
+            fillAfterStrokeEnabled
             align={align}
             verticalAlign="middle"
             lineHeight={lineHeight}

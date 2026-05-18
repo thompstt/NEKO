@@ -219,9 +219,10 @@ class TestShouldOcr:
         p = PaddleOCRVLProvider(downloads=None)
         assert p._should_ocr(_region(RegionType.CAPTION, BlockType.TEXT))
 
-    def test_sfx_text_skipped(self):
+    def test_sfx_text_accepted(self):
+        # Region-type routing is the scheduler's job; provider only filters by block_type.
         p = PaddleOCRVLProvider(downloads=None)
-        assert not p._should_ocr(_region(RegionType.SFX, BlockType.TEXT))
+        assert p._should_ocr(_region(RegionType.SFX, BlockType.TEXT))
 
     def test_picture_block_skipped(self):
         p = PaddleOCRVLProvider(downloads=None)
@@ -391,7 +392,8 @@ class TestRecognize:
         assert len(results) == 3
 
     @pytest.mark.asyncio
-    async def test_mixed_types_skip_sfx_and_pictures(self):
+    async def test_mixed_types_only_skip_non_text_blocks(self):
+        # Provider OCRs every TEXT block (incl. SFX). Only non-TEXT blocks skipped.
         p = PaddleOCRVLProvider(downloads=None)
         client = FakeAsyncClient()
         client.response_payload = {"choices": [{"message": {"content": "x"}, "logprobs": None}]}
@@ -405,11 +407,11 @@ class TestRecognize:
         results = await p.recognize(_png_bytes(), regions)
         assert len(results) == 4
         assert results[0].text == "x"
-        assert results[1].text == "" and results[1].confidence == 0.0
+        assert results[1].text == "x"  # SFX TEXT now OCRd
         assert results[2].text == "x"
-        assert results[3].text == "" and results[3].confidence == 0.0
-        # SFX/PICTURE never triggered inference
-        assert len(client.posts) == 2
+        assert results[3].text == "" and results[3].confidence == 0.0  # PICTURE skipped
+        # 3 TEXT blocks → 3 inference calls
+        assert len(client.posts) == 3
 
     @pytest.mark.asyncio
     async def test_degenerate_crop_skipped(self):

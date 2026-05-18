@@ -56,13 +56,24 @@ class StageDependencyError(Exception):
 # ---------------------------------------------------------------------------
 
 
-def _filter_regions(
+def _is_routed(region: TextRegion, stage_name: str, default_types: set[str]) -> bool:
+    """Decide whether *region* flows through the *stage_name* stage.
+
+    Per-region partial override (region.routing) wins; falls back to whether
+    the region's type appears in the server-wide default list for the stage.
+    """
+    if region.routing is not None and stage_name in region.routing:
+        return bool(region.routing[stage_name])
+    return region.region_type.value in default_types
+
+
+def _filter_regions_for_stage(
     regions: list[TextRegion],
-    allowed_types: list[str],
+    stage_name: str,
+    default_types: list[str],
 ) -> list[TextRegion]:
-    """Return only regions whose region_type is in allowed_types."""
-    allowed = set(allowed_types)
-    return [r for r in regions if r.region_type.value in allowed]
+    defaults = set(default_types)
+    return [r for r in regions if _is_routed(r, stage_name, defaults)]
 
 
 class PipelineScheduler:
@@ -76,6 +87,7 @@ class PipelineScheduler:
         cpu: int = 4,
         network: int = 8,
         ocr_region_types: list[str] | None = None,
+        translate_region_types: list[str] | None = None,
         inpaint_region_types: list[str] | None = None,
     ) -> None:
         self._registry = registry
@@ -86,8 +98,16 @@ class PipelineScheduler:
             ResourceType.NETWORK: asyncio.Semaphore(network),
         }
         self._ocr_region_types = ocr_region_types or ["caption"]
+        self._translate_region_types = translate_region_types or ["caption"]
         self._inpaint_region_types = inpaint_region_types or ["caption"]
         self._current_run_id: str | None = None
+
+    def _default_types_for(self, stage: PipelineStage) -> list[str]:
+        return {
+            PipelineStage.OCR: self._ocr_region_types,
+            PipelineStage.TRANSLATE: self._translate_region_types,
+            PipelineStage.INPAINT: self._inpaint_region_types,
+        }[stage]
 
     # ------------------------------------------------------------------
     # Internal helpers
@@ -188,28 +208,47 @@ class PipelineScheduler:
         if stage == PipelineStage.OCR:
             detection: DetectionResult = session.artifacts[PipelineStage.DETECT]
             all_regions = detection.regions
-            allowed = set(self._ocr_region_types)
-            filtered = [r for r in all_regions if r.region_type.value in allowed]
-            log.info("OCR: %d/%d regions (types: %s)", len(filtered), len(all_regions), self._ocr_region_types)
+            defaults = set(self._default_types_for(PipelineStage.OCR))
+            mask = [_is_routed(r, "ocr", defaults) for r in all_regions]
+            filtered = [r for r, m in zip(all_regions, mask) if m]
+            log.info("OCR: %d/%d regions (default types: %s)", len(filtered), len(all_regions), self._ocr_region_types)
 
             ocr_results = await provider.recognize(session.image, filtered)
 
             result_iter = iter(ocr_results)
             expanded: list[RecognizedText] = []
-            for region in all_regions:
-                if region.region_type.value in allowed:
+            for region, routed in zip(all_regions, mask):
+                if routed:
                     expanded.append(next(result_iter))
                 else:
                     expanded.append(RecognizedText(region=region, text="", confidence=0.0))
             return expanded
 
         if stage == PipelineStage.TRANSLATE:
-            return await provider.translate(session.recognized_texts)
+            from neko.core.models import TranslatedText
+            recognized = session.recognized_texts
+            defaults = set(self._default_types_for(PipelineStage.TRANSLATE))
+            mask = [_is_routed(r.region, "translate", defaults) for r in recognized]
+            to_translate = [r for r, m in zip(recognized, mask) if m]
+            log.info("Translate: %d/%d regions (default types: %s)", len(to_translate), len(recognized), self._translate_region_types)
+
+            results = await provider.translate(to_translate)
+
+            result_iter = iter(results)
+            expanded_t: list[TranslatedText] = []
+            for r, routed in zip(recognized, mask):
+                if routed:
+                    expanded_t.append(next(result_iter))
+                else:
+                    expanded_t.append(TranslatedText(original=r, translated_text=""))
+            return expanded_t
 
         if stage == PipelineStage.INPAINT:
             detection = session.artifacts[PipelineStage.DETECT]
-            filtered = _filter_regions(detection.regions, self._inpaint_region_types)
-            log.info("Inpaint: %d/%d regions (types: %s)", len(filtered), len(detection.regions), self._inpaint_region_types)
+            filtered = _filter_regions_for_stage(
+                detection.regions, "inpaint", self._default_types_for(PipelineStage.INPAINT)
+            )
+            log.info("Inpaint: %d/%d regions (default types: %s)", len(filtered), len(detection.regions), self._inpaint_region_types)
             return await provider.inpaint(
                 session.image, filtered, detection.mask
             )
@@ -217,7 +256,11 @@ class PipelineScheduler:
         if stage == PipelineStage.RENDER:
             # Use cleaned image when available, fall back to original
             image = session.cleaned_image or session.image
-            return await provider.render(image, session.translated_texts)
+            edits = self._sessions.load_edits(session.id)
+            overrides = edits.text_overrides if edits else None
+            return await provider.render(
+                image, session.translated_texts, overrides=overrides
+            )
 
         raise ValueError(f"Unknown stage: {stage}")  # pragma: no cover
 

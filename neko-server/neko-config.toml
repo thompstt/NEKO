@@ -6,8 +6,8 @@ sessions_dir = "~/.neko/sessions"
 [active_providers]
 detect = "rtdetr-comic"
 ocr = "manga-ocr"
-inpaint = "lama"
 translate = "google-translate"
+inpaint = "aot"
 render = "neko-renderer"
 
 [concurrency]

@@ -1,8 +1,9 @@
 import { useState, useCallback, useEffect } from "react";
+import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { api } from "../../api/client";
 import { usePipelineStore } from "../../stores/pipelineStore";
 import { useToastStore } from "../../stores/toastStore";
-import { PIPELINE_STAGES, STAGE_DEPENDENCIES, type PipelineStage } from "../../api/types";
+import { PIPELINE_STAGES, STAGE_DEPENDENCIES, type PipelineStage, type ProviderInfo } from "../../api/types";
 import ExportDialog, { type ExportPage } from "./ExportDialog";
 import { libraryDb } from "../../db/libraryDb";
 
@@ -35,6 +36,27 @@ export default function PipelineToolbar({ pageId, chapterId }: Props) {
   const error = usePipelineStore((s) => s.error);
   const { startStage, completeStage, setLoadingModel, setError, setCompletedStages } = usePipelineStore();
   const toast = useToastStore((s) => s.show);
+  const queryClient = useQueryClient();
+
+  const { data: config } = useQuery({ queryKey: ["config"], queryFn: api.getConfig });
+  const { data: providers } = useQuery({ queryKey: ["providers"], queryFn: api.listProviders });
+
+  const providersByStage = (providers ?? []).reduce<Record<string, ProviderInfo[]>>((acc, p) => {
+    if (p.role !== "primary") return acc;
+    (acc[p.stage] ||= []).push(p);
+    return acc;
+  }, {});
+
+  const swapProvider = async (stage: PipelineStage, name: string) => {
+    try {
+      await api.updateConfig({ [stage]: name });
+      queryClient.invalidateQueries({ queryKey: ["config"] });
+      queryClient.invalidateQueries({ queryKey: ["providers"] });
+      toast(`${stage}: switched to ${name}`, "success");
+    } catch (err) {
+      toast((err as Error).message, "error");
+    }
+  };
 
   const [showExportDialog, setShowExportDialog] = useState(false);
   const [exportPages, setExportPages] = useState<ExportPage[]>([]);
@@ -81,6 +103,20 @@ export default function PipelineToolbar({ pageId, chapterId }: Props) {
     }
   }, [pageId, startStage, completeStage, setLoadingModel, setError, toast]);
 
+  const resetArtifacts = useCallback(async () => {
+    if (!confirm("Clear all pipeline artifacts for this page? The source image is kept; you can re-run any stage from scratch.")) return;
+    try {
+      await api.resetArtifacts(pageId);
+      setCompletedStages([]);
+      // Invalidate the cached page detail so coming back to this page
+      // doesn't repopulate completedStages from the pre-reset snapshot.
+      queryClient.invalidateQueries({ queryKey: ["page", pageId] });
+      toast("Pipeline reset", "success");
+    } catch (err) {
+      toast((err as Error).message, "error");
+    }
+  }, [pageId, setCompletedStages, toast, queryClient]);
+
   const runAll = useCallback(async () => {
     startStage("detect");
     try {
@@ -119,23 +155,38 @@ export default function PipelineToolbar({ pageId, chapterId }: Props) {
         const isCompleted = completed.has(stage);
         const isRunning = running === stage;
         const isLoading = isRunning && loadingModel != null;
+        const stageProviders = providersByStage[stage] ?? [];
+        const active = config?.activeProviders?.[stage];
 
         return (
-          <button
-            key={stage}
-            disabled={!canRun(stage) && !isRunning}
-            onClick={() => runStage(stage)}
-            className={`rounded px-3 py-1.5 text-xs font-medium transition-colors ${
-              isRunning ? STAGE_COLORS[stage]
-                : isCompleted ? "bg-neutral-700 text-neutral-400"
-                : "bg-neutral-800 hover:bg-neutral-700"
-            } disabled:cursor-not-allowed disabled:opacity-40`}
-          >
-            {isLoading ? `Loading ${loadingModel}...`
-              : isRunning ? `${stage}...`
-              : isCompleted ? `${stage} ✓`
-              : stage}
-          </button>
+          <div key={stage} className="flex flex-col gap-1">
+            <button
+              disabled={!canRun(stage) && !isRunning}
+              onClick={() => runStage(stage)}
+              className={`rounded px-3 py-1.5 text-xs font-medium transition-colors ${
+                isRunning ? STAGE_COLORS[stage]
+                  : isCompleted ? "bg-neutral-700 text-neutral-400"
+                  : "bg-neutral-800 hover:bg-neutral-700"
+              } disabled:cursor-not-allowed disabled:opacity-40`}
+            >
+              {isLoading ? `Loading ${loadingModel}...`
+                : isRunning ? `${stage}...`
+                : isCompleted ? `${stage} ✓`
+                : stage}
+            </button>
+            {stageProviders.length > 1 && (
+              <select
+                value={active ?? ""}
+                onChange={(e) => swapProvider(stage, e.target.value)}
+                disabled={!!running}
+                className="max-w-[8rem] rounded bg-neutral-800 px-1.5 py-0.5 text-[10px] text-neutral-300 hover:bg-neutral-700 focus:outline-none focus:ring-1 focus:ring-blue-500 disabled:cursor-not-allowed disabled:opacity-40"
+              >
+                {stageProviders.map((p) => (
+                  <option key={p.name} value={p.name}>{p.name}</option>
+                ))}
+              </select>
+            )}
+          </div>
         );
       })}
 
@@ -146,28 +197,14 @@ export default function PipelineToolbar({ pageId, chapterId }: Props) {
         Run All
       </button>
 
+      <button disabled={!!running || completed.size === 0} onClick={resetArtifacts}
+        className="rounded bg-red-700 px-3 py-1.5 text-xs font-medium hover:bg-red-800 disabled:cursor-not-allowed disabled:opacity-40">
+        Reset
+      </button>
+
       <button disabled={!completed.has("render")} onClick={handleExport}
         className="rounded bg-neutral-700 px-3 py-1.5 text-xs font-medium hover:bg-neutral-600 disabled:cursor-not-allowed disabled:opacity-40">
         Export PNG
-      </button>
-
-      <button
-        disabled={!completed.has("translate")}
-        onClick={async () => {
-          try {
-            const blob = await api.finalize(pageId);
-            const url = URL.createObjectURL(blob);
-            // Trigger render stage completion so canvas picks up the new render
-            usePipelineStore.getState().completeStage("render");
-            toast("Finalized with text overrides", "success");
-            URL.revokeObjectURL(url);
-          } catch (err) {
-            toast((err as Error).message, "error");
-          }
-        }}
-        className="rounded bg-green-700 px-3 py-1.5 text-xs font-medium hover:bg-green-800 disabled:cursor-not-allowed disabled:opacity-40"
-      >
-        Finalize
       </button>
 
       <button disabled={!chapterId} onClick={() => setShowExportDialog(true)}

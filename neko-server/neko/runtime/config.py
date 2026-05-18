@@ -57,6 +57,7 @@ class ServerConfig(BaseSettings):
     cpu_concurrency: int = 4
     network_concurrency: int = 8
     ocr_region_types: list[str] = ["caption"]
+    translate_region_types: list[str] = ["caption"]
     inpaint_region_types: list[str] = ["caption"]
 
     # --- Internal ---
