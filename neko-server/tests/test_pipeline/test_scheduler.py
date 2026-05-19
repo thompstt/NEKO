@@ -617,3 +617,89 @@ async def test_detect_aux_segmenter_mask_is_cleaned_by_bbox(
     persisted = sm.get(session.id).artifacts[PipelineStage.DETECT]
     assert persisted.mask[20, 20] == 255
     assert persisted.mask[80, 80] == 0
+
+
+@pytest.mark.asyncio
+async def test_detect_aux_segmenter_mask_unchanged_when_cleanup_disabled(
+    tmp_path, event_bus,
+):
+    """End-to-end: when mask_cleanup_region_types is None, the persisted
+    DetectionResult's mask is the unmodified segmenter output."""
+    from neko.core.enums import ResourceType
+    from neko.providers.base import DetectorProvider, SegmenterProvider
+
+    class CaptionDetector(DetectorProvider):
+        name = "caption-detector-nodisable"
+        stage = PipelineStage.DETECT
+        resource_type = ResourceType.CPU
+
+        def __init__(self):
+            self._loaded = False
+
+        async def load(self, progress_callback=None):
+            self._loaded = True
+
+        async def unload(self):
+            self._loaded = False
+
+        @property
+        def is_loaded(self):
+            return self._loaded
+
+        async def detect(self, image):
+            region = TextRegion(
+                bounding_box=(10.0, 10.0, 50.0, 50.0),
+                region_type=RegionType.CAPTION,
+                block_type=BlockType.TEXT,
+                confidence=0.9,
+            )
+            return DetectionResult(regions=[region])
+
+    class FullMaskSegmenter(SegmenterProvider):
+        name = "full-mask-segmenter-nodisable"
+        stage = PipelineStage.DETECT
+        resource_type = ResourceType.CPU
+        role = "segmenter"
+
+        def __init__(self):
+            self._loaded = False
+
+        async def load(self, progress_callback=None):
+            self._loaded = True
+
+        async def unload(self):
+            self._loaded = False
+
+        @property
+        def is_loaded(self):
+            return self._loaded
+
+        async def segment(self, image):
+            return np.full((100, 100), 255, dtype=np.uint8)
+
+    registry = ProviderRegistry(event_bus)
+    detector = CaptionDetector()
+    segmenter = FullMaskSegmenter()
+    registry.register(detector)
+    await registry.set_active(PipelineStage.DETECT, "caption-detector-nodisable")
+    registry.register(segmenter)
+
+    sm = SessionManager(tmp_path)
+    sched = PipelineScheduler(
+        registry,
+        sm,
+        mask_cleanup_region_types=None,
+        mask_cleanup_dilation_px=0,
+    )
+
+    session = sm.create(make_image())
+    result = await sched.run_stage(session.id, PipelineStage.DETECT)
+
+    assert isinstance(result, DetectionResult)
+    assert result.mask is not None
+    # No cleanup ran — all-255 stub mask must be fully intact
+    assert result.mask[80, 80] == 255
+
+    # Persisted artifact must also reflect the unmodified mask
+    persisted = sm.get(session.id).artifacts[PipelineStage.DETECT]
+    assert persisted.mask[80, 80] == 255

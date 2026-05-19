@@ -27,4 +27,6 @@ tile_overlap = 0  # 0 = flush tiles; raise if edge-glyph dropout shows up on rea
 # dilated bbox union of matching RT-DETR regions. Strips screentone /
 # hair false positives that survive tiled inference.
 mask_cleanup_dilation_px = 32
+# Set to an empty list ([]) to zero the entire mask (rarely what you want).
+# To disable cleanup entirely, set tiled = false above.
 mask_cleanup_region_types = ["bubble", "caption", "sfx"]
