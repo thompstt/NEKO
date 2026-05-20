@@ -1,49 +1,38 @@
 /**
- * RegionMark — the small numbered hanko-style stamp drawn at the
- * top-left of each detected region on the canvas. Conveys region order
- * and selection state without obscuring the artwork.
+ * RegionMark — the small numbered chip drawn at the top-left of each
+ * detected region on the canvas. Conveys region order, type, and
+ * selection state without obscuring the artwork.
  *
- * This is a DOM-overlay variant (positioned with percent coords) used
- * by the "region overlays" debugging layer of the canvas. The Konva
- * canvas itself draws region rectangles; these stamps live on top of
- * the Konva stage in a sibling layer for easier per-region click /
- * tooltip interaction (per the existing RegionOverlay.tsx pattern).
+ * Positioned in screen-space pixels via the `style` prop — the parent
+ * (RegionMarkLayer) projects image-space bboxes through the current
+ * stage transform to compute `{ left, top }`.
  */
 
-import { cn } from "../../util/cn";
-
 interface Props {
-  /** percent x/y inside the canvas page. */
-  x: number;
-  y: number;
   n: number;
-  selected?: boolean;
-  sfx?: boolean;
-  onClick?: () => void;
+  selected: boolean;
+  type: "bubble" | "caption" | "sfx";
+  style: React.CSSProperties;
 }
 
-export default function RegionMark({ x, y, n, selected, sfx, onClick }: Props) {
-  const color = selected || sfx ? "var(--color-hanko)" : "var(--color-ink)";
+export default function RegionMark({ n, selected, type, style }: Props) {
+  const color =
+    type === "bubble"  ? "var(--color-stage-detect)"
+  : type === "caption" ? "var(--color-stage-translate)"
+                       : "var(--color-hanko)";
   return (
-    <button
-      onClick={onClick}
-      className={cn(
-        "absolute outline-none cursor-pointer",
-        "rounded-full text-page font-serif italic font-bold flex items-center justify-center transition-shadow",
-        selected ? "shadow-[0_0_0_3px_var(--color-hanko-soft)]" : "shadow-stamp",
-      )}
+    <div
+      className={`absolute pointer-events-none flex items-center justify-center font-sans font-semibold text-page rounded-[2px] ${selected ? "ring-2 ring-hanko" : ""}`}
       style={{
-        left: `${x}%`,
-        top: `${y}%`,
-        transform: "translate(-130%, -10%)",
-        width: 22,
-        height: 22,
+        ...style,
         background: color,
-        fontSize: 12,
+        width: 18,
+        height: 18,
+        fontSize: 10,
+        transform: "translate(-22px, -2px)",
       }}
-      aria-label={`region ${n}`}
     >
       {n}
-    </button>
+    </div>
   );
 }
