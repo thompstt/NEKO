@@ -1,6 +1,7 @@
 """YuzuMarker font detection provider."""
 from __future__ import annotations
 
+import asyncio
 import io
 import logging
 import math
@@ -135,7 +136,9 @@ class FontDetector(FontDetectorProvider):
             input_name = self._session.get_inputs()[0].name
 
         async with phase("inference"):
-            raw_output = self._session.run(None, {input_name: batch})
+            raw_output = await asyncio.to_thread(
+                self._session.run, None, {input_name: batch},
+            )
             output = raw_output[0]  # (B, 6162)
 
         async with phase("postprocess"):

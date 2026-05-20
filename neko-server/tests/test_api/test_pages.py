@@ -257,3 +257,71 @@ async def test_detect_artifact_includes_font_hints(pages_client_with_state, samp
     assert region["font_hints"]["direction"] == "vertical"
     assert region["font_hints"]["font_size"] == 18.0
     assert region["font_hints"]["text_color"] == [0, 0, 0]
+
+
+async def test_get_image_returns_original_png(pages_client, sample_image_bytes):
+    resp = await pages_client.post(
+        "/pages",
+        files={"file": ("page.png", sample_image_bytes, "image/png")},
+    )
+    page_id = resp.json()["page_id"]
+
+    resp = await pages_client.get(f"/pages/{page_id}/image")
+    assert resp.status_code == 200
+    assert resp.headers["content-type"].startswith("image/png")
+    assert resp.content == sample_image_bytes
+
+
+async def test_get_image_404_for_unknown_page(pages_client):
+    resp = await pages_client.get("/pages/nonexistent/image")
+    assert resp.status_code == 404
+
+
+async def test_get_thumbnail_returns_jpeg(pages_client, sample_image_bytes):
+    resp = await pages_client.post(
+        "/pages",
+        files={"file": ("page.png", sample_image_bytes, "image/png")},
+    )
+    page_id = resp.json()["page_id"]
+
+    resp = await pages_client.get(f"/pages/{page_id}/thumbnail")
+    assert resp.status_code == 200
+    assert resp.headers["content-type"].startswith("image/jpeg")
+    # JPEGs start with FFD8FF
+    assert resp.content[:3] == b"\xff\xd8\xff"
+
+
+async def test_get_thumbnail_regenerates_for_legacy_session(
+    pages_client_with_state, sample_image_bytes
+):
+    """A session whose thumbnail.jpg is missing should still serve one on demand."""
+    client, sessions = pages_client_with_state
+    page_id = sessions.create(sample_image_bytes).id
+    # Delete the freshly written thumbnail (if any) to simulate a legacy session.
+    thumb = sessions.session_path(page_id) / "thumbnail.jpg"
+    if thumb.exists():
+        thumb.unlink()
+
+    resp = await client.get(f"/pages/{page_id}/thumbnail")
+    assert resp.status_code == 200
+    assert resp.content[:3] == b"\xff\xd8\xff"
+    # And it should now be re-cached on disk.
+    assert (sessions.session_path(page_id) / "thumbnail.jpg").exists()
+
+
+async def test_cancel_returns_false_when_idle(pages_client, sample_image_bytes):
+    resp = await pages_client.post(
+        "/pages",
+        files={"file": ("p.png", sample_image_bytes, "image/png")},
+    )
+    page_id = resp.json()["page_id"]
+    resp = await pages_client.post(f"/pages/{page_id}/cancel")
+    assert resp.status_code == 200
+    assert resp.json() == {"cancelled": False}
+
+
+async def test_cancel_unknown_page_still_returns_idempotent(pages_client):
+    resp = await pages_client.post("/pages/nonexistent/cancel")
+    # We don't require the page to exist for cancel — it's a scheduler concern.
+    assert resp.status_code == 200
+    assert resp.json() == {"cancelled": False}

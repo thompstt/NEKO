@@ -582,3 +582,46 @@ class TestSessionFontHintsSerialization:
         assert reloaded_result.mask is not None
         assert reloaded_result.mask.shape == (100, 200)
         assert reloaded_result.regions[0].font_hints.text_color == (128, 64, 32)
+
+
+def test_create_writes_thumbnail(tmp_path):
+    from PIL import Image
+    from io import BytesIO
+    # 800x1200 white PNG so the thumbnail actually downscales
+    img = Image.new("RGB", (800, 1200), color="white")
+    buf = BytesIO()
+    img.save(buf, format="PNG")
+    image_bytes = buf.getvalue()
+
+    manager = SessionManager(tmp_path)
+    session = manager.create(image_bytes)
+
+    thumb_path = tmp_path / session.id / "thumbnail.jpg"
+    assert thumb_path.exists(), "thumbnail.jpg must be written next to image.png"
+    thumb = Image.open(thumb_path)
+    assert thumb.format == "JPEG"
+    assert thumb.width == 400, "target width is 400px"
+    assert thumb.height < 1200, "must be downscaled"
+
+
+def test_save_load_preserves_thumbnail(tmp_path):
+    from PIL import Image
+    from io import BytesIO
+    img = Image.new("RGB", (800, 1200), color="white")
+    buf = BytesIO()
+    img.save(buf, format="PNG")
+    image_bytes = buf.getvalue()
+
+    sessions_dir = tmp_path / "sessions"
+    sessions_dir.mkdir()
+    archive_dir = tmp_path / "archive"
+
+    manager = SessionManager(sessions_dir)
+    page_id = manager.create(image_bytes).id
+    manager.save(page_id, archive_dir)
+    assert (archive_dir / "thumbnail.jpg").exists()
+
+    fresh = SessionManager(tmp_path / "fresh")
+    new_session = fresh.load(archive_dir)
+    new_thumb = (tmp_path / "fresh" / new_session.id / "thumbnail.jpg")
+    assert new_thumb.exists(), "thumbnail must be re-written under the new session id"

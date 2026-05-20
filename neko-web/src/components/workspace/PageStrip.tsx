@@ -1,0 +1,88 @@
+/**
+ * PageStrip — the workspace's left rail listing every page in this chapter
+ * as a small vertical-aspect card with stage progress dots underneath.
+ *
+ * Clicking a card navigates to that page's workspace.
+ */
+
+import { useEffect, useState } from "react";
+import { useNavigate } from "react-router";
+import { libraryDb, type Page } from "../../db/libraryDb";
+import { api } from "../../api/client";
+import type { PipelineStage } from "../../api/types";
+import SectionLabel from "../shared/SectionLabel";
+import ProgressDots from "../shared/ProgressDots";
+import PageThumb from "../shared/PageThumb";
+
+interface Props {
+  chapterId: string | null;
+  currentPageId: string;
+}
+
+interface Row { pageId: string; sortOrder: number; completedStages: PipelineStage[]; }
+
+export default function PageStrip({ chapterId, currentPageId }: Props) {
+  const [rows, setRows] = useState<Row[]>([]);
+  const navigate = useNavigate();
+
+  useEffect(() => {
+    if (!chapterId) return;
+    let cancelled = false;
+    (async () => {
+      const db = await libraryDb();
+      const list: Page[] = await db.getAllFromIndex("pages", "by-chapter", chapterId);
+      list.sort((a, b) => a.sortOrder - b.sortOrder);
+      const detailed = await Promise.all(
+        list.map(async (p) => {
+          try {
+            const d = await api.getPage(p.serverPageId);
+            return { pageId: p.serverPageId, sortOrder: p.sortOrder, completedStages: d.completedStages as PipelineStage[] };
+          } catch {
+            return { pageId: p.serverPageId, sortOrder: p.sortOrder, completedStages: [] as PipelineStage[] };
+          }
+        }),
+      );
+      if (!cancelled) setRows(detailed);
+    })();
+    return () => { cancelled = true; };
+  }, [chapterId]);
+
+  return (
+    <aside className="border-r border-ink-3/20 px-3.5 py-4 flex flex-col min-h-0 w-[108px]">
+      <div className="flex items-baseline justify-between mb-3">
+        <SectionLabel>pages</SectionLabel>
+        <span className="font-serif italic text-[10px] text-ink-3">{rows.length}</span>
+      </div>
+      <div className="flex flex-col gap-[7px] overflow-y-auto flex-1 min-h-0 pr-0.5">
+        {rows.map((r) => {
+          const sel = r.pageId === currentPageId;
+          return (
+            <button
+              key={r.pageId}
+              onClick={() => navigate(`/workspace/${r.pageId}`)}
+              className={`relative aspect-[2/3] overflow-hidden rounded-[2px] cursor-pointer transition-colors ${
+                sel
+                  ? "bg-page border-[1.5px] border-hanko"
+                  : "bg-paper-dk border border-ink-3/30 hover:border-ink-3"
+              }`}
+            >
+              <div className="absolute inset-0">
+                <PageThumb pageId={r.pageId} />
+              </div>
+              <span
+                className={`absolute top-1 left-1 px-1 rounded-sm font-serif italic text-[10px] bg-paper/85 ${
+                  sel ? "text-hanko font-semibold" : "text-ink-3"
+                }`}
+              >
+                {String(r.sortOrder + 1).padStart(3, "0")}
+              </span>
+              <div className="absolute bottom-1 left-1 right-1 flex bg-paper/85 rounded-sm px-1 py-0.5">
+                <ProgressDots done={r.completedStages} size={4} gap={2} />
+              </div>
+            </button>
+          );
+        })}
+      </div>
+    </aside>
+  );
+}

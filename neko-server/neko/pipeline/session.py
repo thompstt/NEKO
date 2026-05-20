@@ -7,10 +7,12 @@ import logging
 import shutil
 import uuid
 from datetime import datetime, timezone
+from io import BytesIO
 from pathlib import Path
 from typing import Any
 
 import numpy as np
+from PIL import Image
 
 from neko.core.enums import PipelineStage
 from neko.core.models import (
@@ -22,6 +24,27 @@ from neko.core.models import (
 from neko.pipeline._atomic import atomic_write_bytes, atomic_write_json, atomic_save_npy, cleanup_tmp
 
 log = logging.getLogger(__name__)
+
+
+THUMBNAIL_WIDTH = 400
+THUMBNAIL_QUALITY = 75
+
+
+def _write_thumbnail(image_bytes: bytes, dest: Path) -> None:
+    """Write a downscaled JPEG thumbnail next to the original.
+
+    Failures are swallowed (logged but not raised) so an unreadable upload
+    does not block the page from being created — the API serves the
+    original at full-res in that case.
+    """
+    try:
+        with Image.open(BytesIO(image_bytes)) as img:
+            img.thumbnail((THUMBNAIL_WIDTH, 10_000), Image.Resampling.LANCZOS)
+            if img.mode in ("RGBA", "P", "LA"):
+                img = img.convert("RGB")
+            img.save(dest, format="JPEG", quality=THUMBNAIL_QUALITY, optimize=True)
+    except Exception as exc:
+        log.warning("thumbnail generation failed: %s", exc)
 
 
 class PageSession:
@@ -168,6 +191,11 @@ class SessionManager:
     def _session_dir(self, page_id: str) -> Path:
         return self._sessions_dir / page_id
 
+    def session_path(self, page_id: str) -> Path:
+        """Return the on-disk directory for a session (raises KeyError if unknown)."""
+        self.get(page_id)
+        return self._session_dir(page_id)
+
     def _write_manifest(self, session: PageSession, directory: Path) -> None:
         manifest = {
             "version": _MANIFEST_VERSION,
@@ -206,6 +234,7 @@ class SessionManager:
         session_dir = self._session_dir(session.id)
         session_dir.mkdir(parents=True, exist_ok=True)
         atomic_write_bytes(session_dir / "image.png", image)
+        _write_thumbnail(image, session_dir / "thumbnail.jpg")
         self._write_manifest(session, session_dir)
         self._sessions[session.id] = session
         return session
@@ -291,6 +320,11 @@ class SessionManager:
         # Raw image
         (path / "image.png").write_bytes(session.image)
 
+        # Thumbnail (best-effort — generate if missing)
+        src_thumb = self._session_dir(page_id) / "thumbnail.jpg"
+        if src_thumb.exists():
+            (path / "thumbnail.jpg").write_bytes(src_thumb.read_bytes())
+
         # Per-stage artifacts
         for stage, artifact in session.artifacts.items():
             filename, raw = _serialize_stage(stage, artifact)
@@ -351,6 +385,17 @@ class SessionManager:
             session.artifacts[stage] = artifact
 
         self._sessions[session.id] = session
+
+        # Restore (or regenerate) the thumbnail under the new session id.
+        dest_dir = self._session_dir(session.id)
+        dest_dir.mkdir(parents=True, exist_ok=True)
+        src_thumb = path / "thumbnail.jpg"
+        dest_thumb = dest_dir / "thumbnail.jpg"
+        if src_thumb.exists():
+            dest_thumb.write_bytes(src_thumb.read_bytes())
+        else:
+            # Legacy archive without a thumbnail — generate one on demand.
+            _write_thumbnail(image, dest_thumb)
         return session
 
     def hydrate(self) -> None:

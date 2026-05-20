@@ -1,6 +1,7 @@
 """RT-DETR ONNX detection provider."""
 from __future__ import annotations
 
+import asyncio
 import io
 import logging
 
@@ -72,10 +73,13 @@ class RTDETRDetector(DetectorProvider):
             orig_sizes = np.array([[orig_w, orig_h]], dtype=np.int64)
 
         async with phase("inference"), gpu_peak():
-            raw_outputs = self._session.run(None, {
-                "images": input_tensor,
-                "orig_target_sizes": orig_sizes,
-            })
+            # Offload the synchronous ONNX inference to a thread so the event
+            # loop stays responsive (cancel POSTs, SSE writes, etc.).
+            raw_outputs = await asyncio.to_thread(
+                self._session.run,
+                None,
+                {"images": input_tensor, "orig_target_sizes": orig_sizes},
+            )
 
         async with phase("postprocess"):
             output_map = dict(zip(self._output_names, raw_outputs))

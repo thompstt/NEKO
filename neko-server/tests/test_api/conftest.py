@@ -60,7 +60,7 @@ async def pages_client(tmp_path, sample_image_bytes):
     event_bus = EventBus()
     registry = ProviderRegistry(event_bus)
     sessions = SessionManager(tmp_path)
-    scheduler = PipelineScheduler(registry, sessions)
+    scheduler = PipelineScheduler(registry, sessions, event_bus=event_bus)
 
     app = _build_test_app(sessions, scheduler, registry, event_bus)
     transport = ASGITransport(app=app)
@@ -84,7 +84,7 @@ async def pages_client_with_state(tmp_path, sample_image_bytes):
     event_bus = EventBus()
     registry = ProviderRegistry(event_bus)
     sessions = SessionManager(tmp_path)
-    scheduler = PipelineScheduler(registry, sessions)
+    scheduler = PipelineScheduler(registry, sessions, event_bus=event_bus)
 
     app = _build_test_app(sessions, scheduler, registry, event_bus)
     transport = ASGITransport(app=app)

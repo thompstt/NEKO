@@ -15,9 +15,10 @@ interface Props {
   regions: TextRegion[];
   onRegionSelect: (index: number | null, regions: TextRegion[]) => void;
   onRegionsChange: (regions: TextRegion[]) => void;
+  onImageLoad?: (size: { width: number; height: number }) => void;
 }
 
-export default function Canvas({ pageId, regions, onRegionSelect, onRegionsChange }: Props) {
+export default function Canvas({ pageId, regions, onRegionSelect, onRegionsChange, onImageLoad }: Props) {
   const containerRef = useRef<HTMLDivElement>(null);
   const stageRef = useRef<Konva.Stage>(null);
   const fitScaleRef = useRef(1);
@@ -61,6 +62,12 @@ export default function Canvas({ pageId, regions, onRegionSelect, onRegionsChang
     ro.observe(el);
     return () => ro.disconnect();
   }, []);
+
+  // Notify parent of image dimensions once loaded — drives DOM-side overlays
+  // (RegionMarkLayer, anchored StickyInspector) that need image-space sizing.
+  useEffect(() => {
+    if (image) onImageLoad?.({ width: image.naturalWidth, height: image.naturalHeight });
+  }, [image, onImageLoad]);
 
   // Load original image from IndexedDB
   useEffect(() => {
@@ -226,7 +233,7 @@ export default function Canvas({ pageId, regions, onRegionSelect, onRegionsChang
   }, [drawStart, image, position, scale, regions, onRegionsChange, selectRegion]);
 
   return (
-    <div ref={containerRef} className="h-full w-full overflow-hidden">
+    <div ref={containerRef} className="relative h-full w-full overflow-hidden bg-paper-dk/30">
       <Stage
         ref={stageRef}
         width={containerSize.width}

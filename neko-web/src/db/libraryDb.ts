@@ -32,6 +32,17 @@ export interface LibraryPage {
   sortOrder: number;
 }
 
+export type Page = LibraryPage;
+
+export interface GlossaryRow {
+  id: string;
+  term: string;
+  gloss: string;
+  note?: string;
+  sourceLang: string;
+  targetLang: string;
+}
+
 interface NekoLibraryDB extends DBSchema {
   series: {
     key: string;
@@ -46,7 +57,18 @@ interface NekoLibraryDB extends DBSchema {
   pages: {
     key: string;
     value: LibraryPage;
-    indexes: { "by-chapter": string };
+    indexes: {
+      "by-chapter": string;
+      "by-pageId": string;
+    };
+  };
+  glossary: {
+    key: string;
+    value: GlossaryRow;
+  };
+  pageFlags: {
+    key: string;
+    value: { pageId: string; markedDone: boolean };
   };
 }
 
@@ -58,16 +80,28 @@ export function _resetDbForTesting(): void {
 
 export function libraryDb(): Promise<IDBPDatabase<NekoLibraryDB>> {
   if (!dbPromise) {
-    dbPromise = openDB<NekoLibraryDB>("neko-library", 1, {
-      upgrade(db) {
-        const seriesStore = db.createObjectStore("series", { keyPath: "id" });
-        seriesStore.createIndex("by-updated", "updatedAt");
+    dbPromise = openDB<NekoLibraryDB>("neko-library", 3, {
+      upgrade(db, oldVersion, _newVersion, tx) {
+        if (oldVersion < 1) {
+          const seriesStore = db.createObjectStore("series", { keyPath: "id" });
+          seriesStore.createIndex("by-updated", "updatedAt");
 
-        const chaptersStore = db.createObjectStore("chapters", { keyPath: "id" });
-        chaptersStore.createIndex("by-series", "seriesId");
+          const chaptersStore = db.createObjectStore("chapters", { keyPath: "id" });
+          chaptersStore.createIndex("by-series", "seriesId");
 
-        const pagesStore = db.createObjectStore("pages", { keyPath: "id" });
-        pagesStore.createIndex("by-chapter", "chapterId");
+          const pagesStore = db.createObjectStore("pages", { keyPath: "id" });
+          pagesStore.createIndex("by-chapter", "chapterId");
+        }
+        if (oldVersion < 2) {
+          db.createObjectStore("glossary", { keyPath: "id" });
+          db.createObjectStore("pageFlags", { keyPath: "pageId" });
+        }
+        if (oldVersion < 3) {
+          const pages = tx.objectStore("pages");
+          if (!pages.indexNames.contains("by-pageId")) {
+            pages.createIndex("by-pageId", "serverPageId");
+          }
+        }
       },
     });
   }

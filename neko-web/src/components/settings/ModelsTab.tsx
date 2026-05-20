@@ -1,233 +1,152 @@
-// neko-web/src/components/settings/ModelsTab.tsx
-import { useEffect, useRef, useState } from "react";
-import { useQuery, useQueryClient } from "@tanstack/react-query";
+/**
+ * ModelsTab — per-stage card listing each provider, with download / activate
+ * / cancel actions. Mirrors the data shape of `api.listProviders()` and uses
+ * the model registry for download progress.
+ */
+
+import { useQuery } from "@tanstack/react-query";
 import { api } from "../../api/client";
-import { useToastStore } from "../../stores/toastStore";
-import { EventStream } from "../../api/eventStream";
-import type { ModelInfo, PipelineStage, ServerEvent } from "../../api/types";
-
-const STAGE_OPTIONS: PipelineStage[] = ["detect", "ocr", "translate", "inpaint", "render"];
-
-function AddModelDialog({ onClose }: { onClose: () => void }) {
-  const toast = useToastStore((s) => s.show);
-  const queryClient = useQueryClient();
-  const [repoId, setRepoId] = useState("");
-  const [filename, setFilename] = useState("");
-  const [stage, setStage] = useState<PipelineStage>("translate");
-  const [submitting, setSubmitting] = useState(false);
-
-  const handleSubmit = async () => {
-    setSubmitting(true);
-    try {
-      await api.addModel({ repoId, filename, stage });
-      queryClient.invalidateQueries({ queryKey: ["models"] });
-      toast("Model added successfully", "success");
-      onClose();
-    } catch (err) {
-      toast((err as Error).message, "error");
-    } finally {
-      setSubmitting(false);
-    }
-  };
-
-  return (
-    <div
-      className="fixed inset-0 z-40 flex items-center justify-center bg-black/60"
-      onClick={onClose}
-    >
-      <div
-        className="w-96 rounded-lg bg-neutral-800 p-6 shadow-xl"
-        onClick={(e) => e.stopPropagation()}
-      >
-        <h2 className="mb-4 text-sm font-semibold">Add Custom Model</h2>
-        <div className="space-y-3">
-          <div>
-            <label className="mb-1 block text-xs text-neutral-400">Repo ID</label>
-            <input
-              type="text"
-              value={repoId}
-              onChange={(e) => setRepoId(e.target.value)}
-              placeholder="org/model-name"
-              className="w-full rounded bg-neutral-700 px-3 py-2 text-sm focus:outline-none focus:ring-1 focus:ring-blue-500"
-            />
-          </div>
-          <div>
-            <label className="mb-1 block text-xs text-neutral-400">Filename</label>
-            <input
-              type="text"
-              value={filename}
-              onChange={(e) => setFilename(e.target.value)}
-              placeholder="model.onnx"
-              className="w-full rounded bg-neutral-700 px-3 py-2 text-sm focus:outline-none focus:ring-1 focus:ring-blue-500"
-            />
-          </div>
-          <div>
-            <label className="mb-1 block text-xs text-neutral-400">Stage</label>
-            <select
-              value={stage}
-              onChange={(e) => setStage(e.target.value as PipelineStage)}
-              className="w-full rounded bg-neutral-700 px-3 py-2 text-sm focus:outline-none focus:ring-1 focus:ring-blue-500"
-            >
-              {STAGE_OPTIONS.map((s) => (
-                <option key={s} value={s}>{s}</option>
-              ))}
-            </select>
-          </div>
-        </div>
-        <div className="mt-5 flex justify-end gap-2">
-          <button
-            onClick={onClose}
-            className="rounded bg-neutral-600 px-3 py-1.5 text-xs hover:bg-neutral-700"
-          >
-            Cancel
-          </button>
-          <button
-            onClick={handleSubmit}
-            disabled={!repoId || !filename || submitting}
-            className="rounded bg-blue-600 px-3 py-1.5 text-xs hover:bg-blue-700 disabled:cursor-not-allowed disabled:opacity-40"
-          >
-            Add
-          </button>
-        </div>
-      </div>
-    </div>
-  );
-}
-
-const STAGE_ORDER: string[] = ["detect", "ocr", "translate", "inpaint", "render"];
-
-function ModelRow({ model, onAction }: { model: ModelInfo; onAction: () => void }) {
-  const toast = useToastStore((s) => s.show);
-
-  const handleDownload = async () => {
-    try {
-      await api.downloadModel(model.id);
-      onAction();
-    } catch (err) {
-      toast((err as Error).message, "error");
-    }
-  };
-
-  const handleCancel = async () => {
-    try {
-      await api.cancelDownload(model.id);
-      onAction();
-    } catch (err) {
-      toast((err as Error).message, "error");
-    }
-  };
-
-  const handleDeleteCache = async () => {
-    try {
-      await api.deleteModelCache(model.id);
-      onAction();
-    } catch (err) {
-      toast((err as Error).message, "error");
-    }
-  };
-
-  const handleDelete = async () => {
-    try {
-      await api.deleteModel(model.id);
-      onAction();
-    } catch (err) {
-      toast((err as Error).message, "error");
-    }
-  };
-
-  return (
-    <div className="flex items-center gap-3 rounded bg-neutral-800 px-3 py-2">
-      <div className="flex-1 min-w-0">
-        <div className="truncate text-sm">{model.filename}</div>
-        <div className="truncate text-xs text-neutral-500">{model.repoId}</div>
-      </div>
-      <span className="shrink-0 text-xs text-neutral-400">{model.status}</span>
-      {model.status === "downloading" && model.downloadProgress != null && (
-        <div className="w-20 shrink-0">
-          <div className="h-1.5 overflow-hidden rounded bg-neutral-700">
-            <div
-              className="h-full bg-blue-500 transition-all"
-              style={{ width: `${(model.downloadProgress * 100).toFixed(0)}%` }}
-            />
-          </div>
-        </div>
-      )}
-      <div className="flex shrink-0 gap-1">
-        {model.status === "not_downloaded" && (
-          <button onClick={handleDownload} className="rounded bg-blue-600 px-2 py-1 text-xs hover:bg-blue-700">Download</button>
-        )}
-        {model.status === "downloading" && (
-          <button onClick={handleCancel} className="rounded bg-yellow-600 px-2 py-1 text-xs hover:bg-yellow-700">Cancel</button>
-        )}
-        {model.status === "ready" && (
-          <button onClick={handleDeleteCache} className="rounded bg-neutral-600 px-2 py-1 text-xs hover:bg-neutral-700">Delete Cache</button>
-        )}
-        {!model.builtin && (
-          <button onClick={handleDelete} className="rounded bg-red-700 px-2 py-1 text-xs hover:bg-red-800">Remove</button>
-        )}
-      </div>
-    </div>
-  );
-}
+import { STAGE_DEFS } from "../../util/stageDef";
+import type { ProviderInfo, PipelineStage } from "../../api/types";
+import SectionLabel from "../shared/SectionLabel";
+import InkButton from "../shared/InkButton";
+import HankoStamp from "../shared/HankoStamp";
 
 export default function ModelsTab() {
-  const [showAddDialog, setShowAddDialog] = useState(false);
-  const queryClient = useQueryClient();
-  const { data: models } = useQuery({
-    queryKey: ["models"],
-    queryFn: api.listModels,
-    refetchInterval: 5000,
-  });
+  const { data: providers = [] } = useQuery({ queryKey: ["providers"], queryFn: api.listProviders });
+  const { data: cfg } = useQuery({ queryKey: ["config"], queryFn: api.getConfig });
 
-  const streamRef = useRef<EventStream | null>(null);
-
-  useEffect(() => {
-    const es = new EventStream();
-    streamRef.current = es;
-    es.onEvent = (event: ServerEvent) => {
-      if (
-        event.type === "model_download_progress" ||
-        event.type === "model_download_complete" ||
-        event.type === "model_download_error" ||
-        event.type === "model_download_cancelled"
-      ) {
-        queryClient.invalidateQueries({ queryKey: ["models"] });
-      }
-    };
-    es.connect();
-    return () => es.disconnect();
-  }, [queryClient]);
-
-  const refresh = () => queryClient.invalidateQueries({ queryKey: ["models"] });
-
-  const grouped = STAGE_ORDER.map((stage) => ({
-    stage,
-    models: (models ?? []).filter((m) => m.stage === stage),
-  })).filter((g) => g.models.length > 0);
+  const byStage: Record<PipelineStage, ProviderInfo[]> = STAGE_DEFS.reduce(
+    (acc, s) => ({ ...acc, [s.id]: providers.filter((p) => p.stage === s.id && p.role === "primary") }),
+    {} as Record<PipelineStage, ProviderInfo[]>,
+  );
+  const auxByStage: Record<PipelineStage, ProviderInfo[]> = STAGE_DEFS.reduce(
+    (acc, s) => ({ ...acc, [s.id]: providers.filter((p) => p.stage === s.id && p.role !== "primary") }),
+    {} as Record<PipelineStage, ProviderInfo[]>,
+  );
 
   return (
-    <div className="space-y-6">
-      <div className="flex items-center justify-between">
-        <span className="text-sm font-semibold">Registered Models</span>
-        <button
-          onClick={() => setShowAddDialog(true)}
-          className="rounded bg-blue-600 px-3 py-1.5 text-xs hover:bg-blue-700"
-        >
-          Add Model
-        </button>
-      </div>
-      {showAddDialog && <AddModelDialog onClose={() => setShowAddDialog(false)} />}
-      {grouped.map(({ stage, models: stageModels }) => (
-        <div key={stage}>
-          <h3 className="mb-2 text-sm font-semibold uppercase text-neutral-400">{stage}</h3>
-          <div className="space-y-1">
-            {stageModels.map((m) => (
-              <ModelRow key={m.id} model={m} onAction={refresh} />
-            ))}
-          </div>
-        </div>
+    <div className="max-w-[800px]">
+      {STAGE_DEFS.map((s) => (
+        <StageCard
+          key={s.id}
+          stage={s}
+          active={cfg?.activeProviders?.[s.id] ?? "—"}
+          models={byStage[s.id] ?? []}
+          aux={auxByStage[s.id] ?? []}
+        />
       ))}
-      {!models && <p className="text-sm text-neutral-500">Loading models...</p>}
     </div>
   );
+}
+
+function StageCard({ stage, active, models, aux }: {
+  stage: typeof STAGE_DEFS[number];
+  active: string;
+  models: ProviderInfo[];
+  aux: ProviderInfo[];
+}) {
+  return (
+    <section className="bg-cream rounded-[3px] px-6 py-5 mb-5 border border-ink-3/15 shadow-[0_1px_0_rgba(255,255,255,0.5)_inset,0_1px_2px_rgba(60,40,20,0.06)]">
+      <header className="flex items-center gap-3.5 mb-4 pb-3 border-b border-ink-3/15">
+        <HankoStamp glyph={stage.kanji} color={stage.hex} size={38} />
+        <div className="flex-1">
+          <div className="font-serif text-[18px] font-semibold">
+            {stage.label}{" "}
+            <span className="italic text-ink-3 text-[13px] ml-2">· active: {active}</span>
+          </div>
+          <div className="font-serif italic text-[11px] text-ink-3 mt-0.5">
+            {models.length} provider{models.length === 1 ? "" : "s"}
+            {aux.length > 0 && ` · ${aux.length} auxiliary`}
+          </div>
+        </div>
+      </header>
+
+      <div className="flex flex-col">
+        {models.map((m, i) => <ModelRow key={m.name} provider={m} active={m.name === active} stageColor={stage.hex} first={i === 0} />)}
+      </div>
+      {aux.length > 0 && (
+        <>
+          <div className="mt-3.5 mb-2 flex items-center gap-2">
+            <SectionLabel>auxiliary</SectionLabel>
+            <span className="flex-1 h-px bg-ink-3/15" />
+          </div>
+          {aux.map((m) => <ModelRow key={m.name} provider={m} active={false} stageColor={stage.hex} aux />)}
+        </>
+      )}
+    </section>
+  );
+}
+
+function ModelRow({ provider, active, stageColor, first, aux }: {
+  provider: ProviderInfo;
+  active: boolean;
+  stageColor: string;
+  first?: boolean;
+  aux?: boolean;
+}) {
+  return (
+    <div
+      className={`grid items-center gap-4 py-3 px-1 ${first ? "" : "border-t border-ink-3/[0.07]"} ${aux ? "opacity-85" : ""}`}
+      style={{ gridTemplateColumns: "auto 1fr auto auto auto" }}
+    >
+      <span
+        className="w-4 h-4 rounded-full flex items-center justify-center relative"
+        style={{ border: `1.5px solid ${stageColor}`, background: active ? stageColor : "transparent" }}
+      >
+        {active && <span className="text-page font-bold text-[9px]">✓</span>}
+      </span>
+      <div>
+        <div className="flex items-baseline gap-2">
+          <span className="font-serif text-[14px] font-medium">{provider.name}</span>
+          <span className="font-serif italic text-[11px] text-ink-3">[{provider.resourceType}]</span>
+        </div>
+        {provider.description && (
+          <div className="font-serif italic text-[12px] text-ink-3 mt-0.5">{provider.description}</div>
+        )}
+      </div>
+      <span className="font-serif text-[11px] text-ink-3 min-w-[60px] text-right">{provider.sizeBytes ? humanSize(provider.sizeBytes) : "—"}</span>
+      <StatusChip status={provider.status} progress={provider.loadProgress ?? undefined} />
+      <ProviderAction status={provider.status} active={active} />
+    </div>
+  );
+}
+
+function StatusChip({ status, progress }: { status: ProviderInfo["status"]; progress?: number }) {
+  if (status === "loading" && progress != null) {
+    return (
+      <div className="flex items-center gap-2 min-w-[130px]">
+        <span className="relative h-1 w-20 bg-rule-soft rounded-full">
+          <span className="absolute inset-y-0 left-0 bg-ink-2 rounded-full" style={{ width: `${progress * 100}%` }} />
+        </span>
+        <span className="font-serif italic text-[11px] text-ink-3">{Math.round(progress * 100)}%</span>
+      </div>
+    );
+  }
+  const map: Record<string, { color: string; label: string }> = {
+    ready:      { color: "var(--color-status-ok)",   label: "ready" },
+    error:      { color: "var(--color-hanko)",       label: "error" },
+    not_loaded: { color: "var(--color-ink-3)",       label: "not loaded" },
+    loading:    { color: "var(--color-status-warn)", label: "loading" },
+  };
+  const m = map[status] ?? { color: "var(--color-ink-3)", label: String(status).toLowerCase() };
+  return (
+    <span className="inline-flex items-center gap-1.5 font-serif italic text-[11px] min-w-[130px]" style={{ color: m.color }}>
+      <span className="w-1.5 h-1.5 rounded-full" style={{ background: m.color }} />
+      {m.label}
+    </span>
+  );
+}
+
+function ProviderAction({ status, active }: { status: ProviderInfo["status"]; active: boolean }) {
+  if (status === "loading")    return <InkButton variant="ghost" small>cancel</InkButton>;
+  if (status === "not_loaded") return <InkButton variant="primary" small>download</InkButton>;
+  if (active)                  return <span className="font-serif italic text-[11px] text-ink-3">active</span>;
+  return <InkButton variant="ghost" small>activate</InkButton>;
+}
+
+function humanSize(bytes: number): string {
+  if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(0)} KB`;
+  if (bytes < 1024 * 1024 * 1024) return `${(bytes / 1024 / 1024).toFixed(0)} MB`;
+  return `${(bytes / 1024 / 1024 / 1024).toFixed(1)} GB`;
 }

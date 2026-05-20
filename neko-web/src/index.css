@@ -1,1 +1,137 @@
+/**
+ * Reader's Desk — global styles and theme tokens.
+ *
+ * Drop in at `neko-web/src/index.css`. Replaces the existing
+ * `@import "tailwindcss";` one-liner.
+ *
+ * Uses Tailwind v4's `@theme` directive so all utility classes
+ * (`bg-paper`, `text-ink`, `font-serif`, etc.) work everywhere.
+ */
+
 @import "tailwindcss";
+
+@theme {
+  /* ──────────────────── Colors ──────────────────── */
+
+  /* Paper surfaces */
+  --color-paper: #ece2cd;        /* primary desk surface */
+  --color-paper-dk: #e2d6bd;     /* recessed paper       */
+  --color-page: #faf6ec;         /* a "page" / cream     */
+  --color-cream: #f6f0e0;        /* mid-tone card        */
+
+  /* Ink scale */
+  --color-ink: #1c1612;          /* primary text         */
+  --color-ink-2: #5a4a3a;        /* secondary text       */
+  --color-ink-3: #8a7a66;        /* tertiary / hairline  */
+  --color-ink-4: #b8a890;        /* very faint           */
+
+  /* Rules / dividers */
+  --color-rule: #cdbfa3;
+  --color-rule-soft: #dfd2b5;
+
+  /* Vermillion — used sparingly */
+  --color-hanko: #c8332b;
+  --color-hanko-dk: #9b2520;
+  --color-hanko-lt: #e8b4ae;
+  --color-hanko-soft: #c8332b1a;     /* 10% on paper      */
+
+  /* Sticky-note yellow */
+  --color-stickynote: #fdf3a0;
+  --color-stickynote-ink: #3d3014;
+
+  /* Pipeline stage hues — slightly desaturated for warm bg */
+  --color-stage-detect: #7d4cc6;
+  --color-stage-ocr: #1b6fa8;
+  --color-stage-translate: #1f8a5a;
+  --color-stage-inpaint: #b56a17;
+  --color-stage-render: #b2243a;
+
+  /* Status */
+  --color-status-ok: #1f8a5a;
+  --color-status-warn: #b56a17;
+
+  /* ──────────────────── Type ──────────────────── */
+  --font-serif: "Source Serif 4", "Source Serif Pro", Lora, Georgia, serif;
+  --font-serif-ja: "Noto Serif JP", "Source Han Serif", serif;
+  --font-sans-ja: "Noto Sans JP", "Source Han Sans", sans-serif;
+  --font-sans: "Inter", -apple-system, system-ui, sans-serif;
+  --font-mono: "JetBrains Mono", ui-monospace, SFMono-Regular, Menlo, monospace;
+
+  /* ──────────────────── Radii ──────────────────── */
+  --radius-sharp: 2px;          /* default — paper has sharp edges    */
+  --radius-stamp: 3px;          /* hanko stamps                       */
+  --radius-soft: 4px;
+
+  /* ──────────────────── Shadows ──────────────────── */
+  --shadow-page: 0 1px 0 rgba(255, 255, 255, 0.4) inset,
+                 0 8px 28px rgba(60, 40, 20, 0.18),
+                 0 2px 6px rgba(60, 40, 20, 0.12);
+  --shadow-stamp: 0 1px 2px rgba(0, 0, 0, 0.2);
+  --shadow-cover: 0 2px 6px rgba(60, 40, 20, 0.25),
+                  0 0 0 1px rgba(0, 0, 0, 0.1),
+                  inset 0 1px 0 rgba(255, 255, 255, 0.08);
+  --shadow-sticky: 0 6px 16px rgba(60, 40, 20, 0.22),
+                   0 1px 0 rgba(255, 255, 255, 0.4) inset;
+  --shadow-popover: 0 16px 32px rgba(28, 22, 18, 0.22);
+  --shadow-modal: 0 24px 48px rgba(28, 22, 18, 0.4);
+}
+
+/* ──────────────────── Reusable paper background ────────────────────
+   Apply with `class="bg-desk"`. Has the warm radial blooms + the
+   subtle horizontal ruled-paper texture. */
+@layer utilities {
+  .bg-desk {
+    background-color: var(--color-paper);
+    background-image:
+      radial-gradient(circle at 12% 18%, rgba(160, 120, 80, 0.08) 0, transparent 60%),
+      radial-gradient(circle at 88% 82%, rgba(160, 120, 80, 0.06) 0, transparent 50%),
+      repeating-linear-gradient(0deg, transparent 0 2px, rgba(120, 80, 40, 0.02) 2px 3px);
+  }
+
+  /* Tracked, uppercase section labels — used everywhere */
+  .label-section {
+    font-family: var(--font-sans);
+    font-size: 9px;
+    letter-spacing: 0.18em;
+    text-transform: uppercase;
+    color: var(--color-ink-3);
+  }
+}
+
+/* ──────────────────── Global body ──────────────────── */
+html, body, #root { height: 100%; margin: 0; }
+body {
+  background-color: var(--color-paper);
+  color: var(--color-ink);
+  font-family: var(--font-serif);
+  font-size: 14px;
+  line-height: 1.55;
+  -webkit-font-smoothing: antialiased;
+}
+
+/* The manga-rendering fonts (rendered onto Konva/PIL canvases). Same
+   list as the previous `fonts.ts`; faces declared globally so any
+   region label preview can pick them up. */
+@font-face { font-family: "Bangers";             src: url("/fonts/Bangers-Regular.ttf")           format("truetype"); font-display: swap; }
+@font-face { font-family: "Comic Neue";          src: url("/fonts/ComicNeue-Regular.ttf")         format("truetype"); font-display: swap; }
+@font-face { font-family: "Patrick Hand";        src: url("/fonts/PatrickHand-Regular.ttf")       format("truetype"); font-display: swap; }
+@font-face { font-family: "Permanent Marker";    src: url("/fonts/PermanentMarker-Regular.ttf")   format("truetype"); font-display: swap; }
+@font-face { font-family: "Architects Daughter"; src: url("/fonts/ArchitectsDaughter-Regular.ttf") format("truetype"); font-display: swap; }
+@font-face { font-family: "Caveat";              src: url("/fonts/Caveat-Regular.ttf")            format("truetype"); font-display: swap; }
+@font-face { font-family: "Indie Flower";        src: url("/fonts/IndieFlower-Regular.ttf")       format("truetype"); font-display: swap; }
+@font-face { font-family: "Shadows Into Light";  src: url("/fonts/ShadowsIntoLight.ttf")          format("truetype"); font-display: swap; }
+@font-face { font-family: "Special Elite";       src: url("/fonts/SpecialElite-Regular.ttf")      format("truetype"); font-display: swap; }
+@font-face { font-family: "Russo One";           src: url("/fonts/RussoOne-Regular.ttf")          format("truetype"); font-display: swap; }
+
+/* Custom scrollbar — quiet and paper-themed */
+* {
+  scrollbar-width: thin;
+  scrollbar-color: var(--color-ink-3) transparent;
+}
+*::-webkit-scrollbar { width: 8px; height: 8px; }
+*::-webkit-scrollbar-thumb { background: var(--color-ink-3); border-radius: 4px; opacity: 0.5; }
+*::-webkit-scrollbar-track { background: transparent; }
+
+/* A subtle pulse used by running-state dots */
+@keyframes pulse-soft { 0%, 100% { opacity: 1; } 50% { opacity: 0.45; } }
+.animate-pulse-soft { animation: pulse-soft 1.4s infinite; }

@@ -19,6 +19,7 @@ from neko.runtime.perf import (
     reset_recorder,
     set_recorder,
 )
+from neko.runtime.event_bus import EventBus
 from neko.runtime.registry import ProviderRegistry
 
 log = logging.getLogger(__name__)
@@ -92,9 +93,11 @@ class PipelineScheduler:
         inpaint_region_types: list[str] | None = None,
         mask_cleanup_region_types: list[str] | None = None,
         mask_cleanup_dilation_px: int = 32,
+        event_bus: EventBus | None = None,
     ) -> None:
         self._registry = registry
         self._sessions = sessions
+        self._event_bus = event_bus
         self._semaphores: dict[ResourceType, asyncio.Semaphore] = {
             ResourceType.GPU: asyncio.Semaphore(gpu),
             ResourceType.CPU: asyncio.Semaphore(cpu),
@@ -108,6 +111,7 @@ class PipelineScheduler:
         self._mask_cleanup_region_types = mask_cleanup_region_types
         self._mask_cleanup_dilation_px = mask_cleanup_dilation_px
         self._current_run_id: str | None = None
+        self._current_run_task: asyncio.Task[None] | None = None
 
     def _default_types_for(self, stage: PipelineStage) -> list[str]:
         return {
@@ -357,6 +361,13 @@ class PipelineScheduler:
         token = set_recorder(recorder)
         stage_start = time.perf_counter()
 
+        # Standalone stage invocations are cancellable too. If run_all already
+        # registered itself as the current task, don't clobber it — the outer
+        # run_all is the cancellation target.
+        owns_current_task = self._current_run_task is None
+        if owns_current_task:
+            self._current_run_task = asyncio.current_task()
+
         try:
             wait_start = time.perf_counter()
             async with semaphore:
@@ -372,8 +383,12 @@ class PipelineScheduler:
                 auxiliaries = self._registry.get_auxiliaries(PipelineStage.DETECT)
                 if auxiliaries:
                     # Auxiliary calls install their own recorder; clear ours during
-                    # the fan-out so the primary's phases aren't polluted.
+                    # the fan-out so the primary's phases aren't polluted. The token
+                    # is consumed here — set it to None so cleanup below skips its
+                    # reset if cancellation interrupts the fan-out before we
+                    # reinstall the recorder.
                     reset_recorder(token)
+                    token = None
                     aux_start = time.perf_counter()
                     result = await self._run_detect_auxiliaries(
                         result, session.image, auxiliaries, page_id,
@@ -384,8 +399,26 @@ class PipelineScheduler:
             persist_start = time.perf_counter()
             await self._sessions.persist_stage(page_id, stage, result)
             persist_ms = (time.perf_counter() - persist_start) * 1000.0
+        except asyncio.CancelledError:
+            # Only emit the SSE for standalone stage cancels — run_all has its
+            # own handler that will emit one event for the whole run. Publish on
+            # the "run_cancelled" channel so EventBus tags type=run_cancelled
+            # (the bus overwrites event["type"] with the channel name).
+            if owns_current_task and self._event_bus is not None:
+                await self._event_bus.publish(
+                    "run_cancelled",
+                    {
+                        "page_id": page_id,
+                        "run_id": run_id,
+                        "executed": [],
+                    },
+                )
+            raise
         finally:
-            reset_recorder(token)
+            if token is not None:
+                reset_recorder(token)
+            if owns_current_task:
+                self._current_run_task = None
 
         stage_total_ms = (time.perf_counter() - stage_start) * 1000.0
 
@@ -431,6 +464,7 @@ class PipelineScheduler:
         session = self._sessions.get(page_id)
         run_id = new_run_id()
         self._current_run_id = run_id
+        self._current_run_task = asyncio.current_task()
         start_ts = time.time()
         start = time.perf_counter()
         executed: list[str] = []
@@ -440,8 +474,20 @@ class PipelineScheduler:
                     continue
                 await self.run_stage(page_id, stage, progress)
                 executed.append(stage.value)
+        except asyncio.CancelledError:
+            if self._event_bus is not None:
+                await self._event_bus.publish(
+                    "run_cancelled",
+                    {
+                        "page_id": page_id,
+                        "run_id": run_id,
+                        "executed": executed,
+                    },
+                )
+            raise
         finally:
             self._current_run_id = None
+            self._current_run_task = None
 
         duration_ms = (time.perf_counter() - start) * 1000.0
         end_ts = time.time()
@@ -465,6 +511,14 @@ class PipelineScheduler:
                 "stages": executed,
             },
         )
+
+    def cancel_current_run(self, page_id: str) -> bool:
+        """Cancel whatever ``run_all`` is currently in flight. Idempotent."""
+        task = self._current_run_task
+        if task is None or task.done():
+            return False
+        task.cancel()
+        return True
 
 
 def _attach_font_hints(

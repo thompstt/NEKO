@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import asyncio
 import io
 from typing import Any
 
@@ -379,7 +380,9 @@ class LaMaProvider(InpainterProvider):
         # --- LaMa inference on remaining masked pixels ---
         if remaining > 0:
             async with phase("inference"), gpu_peak():
-                img_np = self._run_lama(img_np, mask_np)
+                # Offload sync PyTorch inference so the event loop can still
+                # process cancel POSTs and SSE writes mid-stage.
+                img_np = await asyncio.to_thread(self._run_lama, img_np, mask_np)
 
         async with phase("postprocess"):
             result_img = Image.fromarray(img_np)

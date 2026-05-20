@@ -141,3 +141,29 @@ describe("api.updateSecrets", () => {
     expect(body.deepl_api_key).toBe("");
   });
 });
+
+describe("api.getOriginalImage / api.getThumbnail", () => {
+  it("getOriginalImage hits /pages/{id}/image and returns a blob", async () => {
+    const expected = new Blob([new Uint8Array([1, 2, 3])], { type: "image/png" });
+    mockFetch.mockResolvedValueOnce({
+      ok: true,
+      status: 200,
+      blob: async () => expected,
+    });
+    const blob = await api.getOriginalImage("abc");
+    expect(blob).toBe(expected);
+    expect(mockFetch).toHaveBeenCalledWith("/api/pages/abc/image", expect.any(Object));
+  });
+
+  it("getThumbnail hits /pages/{id}/thumbnail and returns a blob", async () => {
+    const expected = new Blob([new Uint8Array([0xff, 0xd8, 0xff])], { type: "image/jpeg" });
+    mockFetch.mockResolvedValueOnce({
+      ok: true,
+      status: 200,
+      blob: async () => expected,
+    });
+    const blob = await api.getThumbnail("abc");
+    expect(blob).toBe(expected);
+    expect(mockFetch).toHaveBeenCalledWith("/api/pages/abc/thumbnail", expect.any(Object));
+  });
+});
