@@ -95,15 +95,31 @@ export default function WorkspaceView() {
     };
   }, [pageId, detectDone, detectVersion]);
 
-  // OCR + translation data for the panels.
+  // OCR + translation data for the panels. Clears on page switch (stages not
+  // yet complete for the new page) and on stage rerun. Cancellation guards
+  // prevent a late-resolving fetch for the previous page from clobbering state.
   useEffect(() => {
-    if (!pageId) return;
+    if (!pageId) {
+      setOcrData(undefined);
+      setTranslationData(undefined);
+      return;
+    }
+    let cancelled = false;
     if (completed.has("ocr")) {
-      api.getArtifactJson<OcrResponse>(pageId, "ocr").then(setOcrData).catch(() => {});
+      api.getArtifactJson<OcrResponse>(pageId, "ocr")
+        .then((d) => { if (!cancelled) setOcrData(d); })
+        .catch(() => {});
+    } else {
+      setOcrData(undefined);
     }
     if (completed.has("translate")) {
-      api.getArtifactJson<TranslationResponse>(pageId, "translate").then(setTranslationData).catch(() => {});
+      api.getArtifactJson<TranslationResponse>(pageId, "translate")
+        .then((d) => { if (!cancelled) setTranslationData(d); })
+        .catch(() => {});
+    } else {
+      setTranslationData(undefined);
     }
+    return () => { cancelled = true; };
   }, [pageId, completed]);
 
   const persistRegions = useCallback(async (next: TextRegion[]) => {
