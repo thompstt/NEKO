@@ -7,6 +7,7 @@
  */
 
 import type { TextRegion, RecognizedText, TranslatedText } from "../../api/types";
+import type { ScreenRect } from "./projection";
 import { cn } from "../../util/cn";
 
 interface Props {
@@ -14,15 +15,23 @@ interface Props {
   regionIndex: number;
   ocr?: RecognizedText;
   translation?: TranslatedText;
+  anchorRect: ScreenRect | null;
   onPin: () => void;
   onDelete: () => void;
 }
 
-export default function StickyInspector({ region, regionIndex, ocr, translation, onPin, onDelete }: Props) {
+export default function StickyInspector({ region, regionIndex, ocr, translation, anchorRect, onPin, onDelete }: Props) {
+  const anchorStyle: React.CSSProperties = anchorRect
+    ? {
+        left: clamp(anchorRect.left + anchorRect.width + 12, 12, 99999),
+        top:  clamp(anchorRect.top, 12, 99999),
+      }
+    : { right: 24, bottom: 28 };
   return (
     <div
-      className="absolute right-6 bottom-7 w-[232px] px-4 py-3.5 shadow-sticky font-sans text-[11px]"
+      className="absolute w-[232px] px-4 py-3.5 shadow-sticky font-sans text-[11px]"
       style={{
+        ...anchorStyle,
         background: "var(--color-stickynote)",
         color: "var(--color-stickynote-ink)",
         transform: "rotate(-1.5deg)",
@@ -60,6 +69,10 @@ export default function StickyInspector({ region, regionIndex, ocr, translation,
       </div>
     </div>
   );
+}
+
+function clamp(v: number, lo: number, hi: number) {
+  return Math.max(lo, Math.min(hi, v));
 }
 
 function TinyBtn({

@@ -41,6 +41,8 @@ import RegionInspector from "../components/workspace/RegionInspector";
 import DetectionTuningPanel from "../components/workspace/DetectionTuningPanel";
 import PipelineRunningPanel from "../components/workspace/PipelineRunningPanel";
 import StickyInspector from "../components/workspace/StickyInspector";
+import RegionMarkLayer from "../components/workspace/RegionMarkLayer";
+import { useRegionScreenRect } from "../components/workspace/projection";
 import CanvasToolStrip from "../components/workspace/CanvasToolStrip";
 import DisconnectBanner from "../components/overlays/DisconnectBanner";
 
@@ -73,6 +75,7 @@ export default function WorkspaceView() {
   const [pageSortOrder, setPageSortOrder] = useState<number>(0);
   const [ocrData, setOcrData] = useState<OcrResponse | undefined>();
   const [translationData, setTranslationData] = useState<TranslationResponse | undefined>();
+  const [imageSize, setImageSize] = useState<{ width: number; height: number } | null>(null);
 
   const toast = useToastStore((s) => s.show);
 
@@ -181,6 +184,7 @@ export default function WorkspaceView() {
   const rightPanelWidth = showRegionInspector ? 420 : 380;
 
   const selectedRegion = selectedIdx != null ? regions[selectedIdx] : null;
+  const anchorRect = useRegionScreenRect(selectedRegion, imageSize);
 
   return (
     <div className="bg-desk h-full flex flex-col font-sans text-ink">
@@ -202,7 +206,9 @@ export default function WorkspaceView() {
             regions={regions}
             onRegionSelect={(idx) => selectRegion(idx)}
             onRegionsChange={persistRegions}
+            onImageLoad={setImageSize}
           />
+          <RegionMarkLayer regions={regions} imageSize={imageSize} />
           <CanvasToolStrip />
           {selectedRegion && !regionPinned && (
             <StickyInspector
@@ -210,6 +216,7 @@ export default function WorkspaceView() {
               regionIndex={selectedIdx!}
               ocr={ocrData?.texts[selectedIdx!]}
               translation={translationData?.translations[selectedIdx!]}
+              anchorRect={anchorRect}
               onPin={() => setRegionPinned(true)}
               onDelete={() => persistRegions(regions.filter((_, i) => i !== selectedIdx))}
             />
