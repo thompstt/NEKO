@@ -7,6 +7,7 @@ RGB clipped to [-1, 1] in eval mode.
 """
 from __future__ import annotations
 
+import asyncio
 from typing import List, Optional
 
 import numpy as np
@@ -344,8 +345,12 @@ class AOTProvider(InpainterProvider):
 
         # 5. Forward.
         async with phase("inference"), gpu_peak():
-            with torch.no_grad():
-                pred = self._model(img_masked, mask_t)
+            # Offload sync PyTorch inference so the event loop can still process
+            # cancel POSTs and SSE writes mid-stage.
+            def _forward() -> "torch.Tensor":
+                with torch.no_grad():
+                    return self._model(img_masked, mask_t)
+            pred = await asyncio.to_thread(_forward)
 
         async with phase("postprocess"):
             # 6. Denormalize output and unpad.
