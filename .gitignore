@@ -28,6 +28,9 @@ venv/
 env/
 ENV/
 
+# pyenv / per-dir Python version pin
+.python-version
+
 # Environment / secrets
 .env
 .env.local

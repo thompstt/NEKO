@@ -32,6 +32,8 @@ export default function TextStylePanel({ pageId, regionIndex }: Props) {
   const fontSize = override?.fontSize ?? 0;
   const fontWeight = override?.fontWeight ?? "normal";
   const fontColor = override?.fontColor ?? "#000000";
+  const strokeColor = override?.strokeColor ?? "#ffffff";
+  const strokeWidth = override?.strokeWidth ?? 0;
   const alignment = override?.alignment ?? "center";
   const lineSpacing = override?.lineSpacing ?? 1.1;
 
@@ -43,6 +45,8 @@ export default function TextStylePanel({ pageId, regionIndex }: Props) {
       fontSize: override?.fontSize,
       fontWeight: override?.fontWeight,
       fontColor: override?.fontColor,
+      strokeColor: override?.strokeColor,
+      strokeWidth: override?.strokeWidth,
       alignment: override?.alignment,
       lineSpacing: override?.lineSpacing,
       offsetX: override?.offsetX,
@@ -127,6 +131,35 @@ export default function TextStylePanel({ pageId, regionIndex }: Props) {
           />
           <span className="text-xs text-neutral-400">{fontColor}</span>
         </div>
+      </div>
+
+      {/* Outline */}
+      <div>
+        <label className="mb-1 block text-xs text-neutral-400">Outline</label>
+        <div className="flex items-center gap-2">
+          <input
+            type="color"
+            value={strokeColor}
+            onChange={(e) => update({ strokeColor: e.target.value })}
+            className="h-8 w-8 cursor-pointer rounded border border-neutral-600"
+          />
+          <span className="text-xs text-neutral-400">{strokeColor}</span>
+        </div>
+        <label className="mt-2 block text-xs text-neutral-400">
+          Width {strokeWidth === 0 ? "(auto)" : `${strokeWidth}px`}
+        </label>
+        <input
+          type="range"
+          min={0}
+          max={12}
+          step={0.5}
+          value={strokeWidth}
+          onChange={(e) => {
+            const v = parseFloat(e.target.value);
+            update({ strokeWidth: v === 0 ? undefined : v });
+          }}
+          className="w-full"
+        />
       </div>
 
       {/* Alignment */}

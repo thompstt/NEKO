@@ -1,3 +1,4 @@
+import { memo } from "react";
 import { Line, Rect } from "react-konva";
 import type { TextRegion, RegionType } from "../../api/types";
 
@@ -16,7 +17,7 @@ interface Props {
   imageHeight: number;
 }
 
-export default function RegionOverlay({
+function RegionOverlay({
   region, index, selected, onSelect, imageWidth, imageHeight,
 }: Props) {
   const color = REGION_COLORS[region.regionType] ?? "#888";
@@ -64,3 +65,5 @@ export default function RegionOverlay({
     />
   );
 }
+
+export default memo(RegionOverlay);

@@ -109,6 +109,7 @@ export const api = {
   savePage: (pageId: string) => apiFetch<PageSaveResponse>(`/pages/${pageId}/save`, { method: "POST" }),
   loadPage: (path: string) => apiJson<PageUploadResponse>("/pages/load", "POST", { path }),
   updateRegions: (pageId: string, regions: unknown[]) => apiJson<{ count: number }>(`/pages/${pageId}/regions`, "PUT", { regions }),
+  resetArtifacts: async (pageId: string): Promise<void> => { await apiFetchRaw(`/pages/${pageId}/artifacts`, { method: "DELETE" }); },
 
   getArtifactBlob: async (pageId: string, stage: string): Promise<Blob> => {
     const res = await apiFetchRaw(`/pages/${pageId}/artifacts/${stage}`);
@@ -143,9 +144,5 @@ export const api = {
 
   getEdits: (pageId: string) => apiFetch<PageEdits>(`/pages/${pageId}/edits`, { method: "GET" }),
   patchEdits: (pageId: string, edits: Partial<PageEdits>) => apiJson<PageEdits>(`/pages/${pageId}/edits`, "PATCH", edits),
-  finalize: async (pageId: string): Promise<Blob> => {
-    const res = await apiFetchRaw(`/pages/${pageId}/finalize`, { method: "POST" });
-    return res.blob();
-  },
   listFonts: () => apiFetch<FontInfo[]>("/fonts", { method: "GET" }),
 };

@@ -108,9 +108,9 @@ class MangaOcrProvider(OCRProvider):
         return self._model is not None
 
     def _should_ocr(self, region: TextRegion) -> bool:
-        return region.block_type == BlockType.TEXT and region.region_type in {
-            RegionType.BUBBLE, RegionType.CAPTION,
-        }
+        # Region-type routing is the scheduler's job. Here we only sanity-check
+        # that the block is text content (not e.g. PICTURE / RULER).
+        return region.block_type == BlockType.TEXT
 
     def _crop_with_padding(
         self,

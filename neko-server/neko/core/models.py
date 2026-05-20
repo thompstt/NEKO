@@ -27,6 +27,9 @@ class TextRegion(BaseModel):
     block_type: BlockType
     confidence: float
     font_hints: FontHints | None = None
+    # Partial per-region routing override. Keys: "ocr", "translate", "inpaint".
+    # Present key with bool wins; missing key falls back to type defaults.
+    routing: dict[str, bool] | None = None
 
 
 class DetectionResult(BaseModel):
@@ -64,6 +67,7 @@ class PageSummary(BaseModel):
 class ProviderInfo(BaseModel):
     name: str
     stage: PipelineStage
+    role: str = "primary"
     resource_type: ResourceType
     status: ProviderStatus
     load_progress: float | None = None
@@ -76,6 +80,8 @@ class TextOverride(BaseModel):
     font_size: int | None = None
     font_weight: str | None = None
     font_color: str | None = None
+    stroke_color: str | None = None
+    stroke_width: float | None = None
     alignment: str | None = None
     line_spacing: float | None = None
     offset_x: float | None = None

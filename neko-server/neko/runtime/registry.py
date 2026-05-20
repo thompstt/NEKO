@@ -397,6 +397,7 @@ class ProviderRegistry:
                     ProviderInfo(
                         name=name,
                         stage=stage,
+                        role=getattr(provider, "role", "primary"),
                         resource_type=provider.resource_type,
                         status=status,
                     )

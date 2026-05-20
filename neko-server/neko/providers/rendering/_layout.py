@@ -76,7 +76,12 @@ def fit_text_to_box(
         line_h = (ascent + descent) * line_spacing
         return FitResult(font_size=size, lines=lines, line_height=line_h, ascent=ascent)
 
-    start_size = int(hints.font_size * 0.7) if (hints and hints.font_size > 0) else int(box_h * 0.35)
+    # Vertical-source hints (Japanese) calibrate to square glyphs stacked
+    # column-wise; applying them to horizontal English produces a search
+    # ceiling far higher than the bubble can hold. Fall back to the geometric
+    # default in that case.
+    use_hint_size = hints and hints.font_size > 0 and hints.direction != "vertical"
+    start_size = int(hints.font_size * 0.7) if use_hint_size else int(box_h * 0.35)
     start_size = max(MIN_FONT_SIZE, min(start_size, int(inner_h)))
     if start_size < MIN_FONT_SIZE:
         start_size = MIN_FONT_SIZE
