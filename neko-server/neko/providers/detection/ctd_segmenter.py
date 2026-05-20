@@ -1,6 +1,7 @@
 """Comic Text Detector segmentation provider (UNet mask)."""
 from __future__ import annotations
 
+import asyncio
 import io
 import logging
 
@@ -74,7 +75,12 @@ class CTDSegmenter(SegmenterProvider):
 
         if self._tiled:
             async with phase("inference"), gpu_peak():
-                prob = self._tiled_inference(pil_img, input_name)
+                # Tiled inference runs many synchronous ONNX calls back-to-back.
+                # Offload to a worker thread so cancel POSTs and SSE traffic
+                # aren't starved while the loop iterates.
+                prob = await asyncio.to_thread(
+                    self._tiled_inference, pil_img, input_name,
+                )
             async with phase("postprocess"):
                 return self._finalize_mask(prob)
 
@@ -86,7 +92,9 @@ class CTDSegmenter(SegmenterProvider):
             # The model has 3 outputs (blk, seg, det); we only need 'seg' — the
             # text/bubble segmentation mask. Asking for it by name keeps us robust
             # to output ordering and ignores the irrelevant detections.
-            seg_output = self._session.run(["seg"], {input_name: input_tensor})[0]
+            seg_output = (await asyncio.to_thread(
+                self._session.run, ["seg"], {input_name: input_tensor},
+            ))[0]
 
         async with phase("postprocess"):
             return self._postprocess(seg_output, resized_h, resized_w, orig_h, orig_w)
