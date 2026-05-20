@@ -87,6 +87,7 @@ def create_app(config_path=None, env_file=None) -> FastAPI:
             inpaint_region_types=config.inpaint_region_types,
             mask_cleanup_region_types=config.mask_cleanup_region_types,
             mask_cleanup_dilation_px=config.mask_cleanup_dilation_px,
+            event_bus=event_bus,
         )
 
         # Provider imports

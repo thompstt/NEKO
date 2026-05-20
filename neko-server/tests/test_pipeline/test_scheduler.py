@@ -703,3 +703,46 @@ async def test_detect_aux_segmenter_mask_unchanged_when_cleanup_disabled(
     # Persisted artifact must also reflect the unmodified mask
     persisted = sm.get(session.id).artifacts[PipelineStage.DETECT]
     assert persisted.mask[80, 80] == 255
+
+
+# ---------------------------------------------------------------------------
+# cancel_current_run
+# ---------------------------------------------------------------------------
+
+
+async def test_cancel_current_run_returns_false_when_idle(scheduler):
+    assert scheduler.cancel_current_run("any-page-id") is False
+
+
+async def test_cancel_current_run_cancels_in_flight(
+    session_manager, registry, event_bus,
+    mock_detector, mock_ocr, mock_translator, mock_inpainter, mock_renderer,
+    sample_image_bytes,
+):
+    sched = PipelineScheduler(registry, session_manager, event_bus=event_bus)
+    await _register_all(registry, mock_detector, mock_ocr, mock_translator, mock_inpainter, mock_renderer)
+    page_id = session_manager.create(sample_image_bytes).id
+
+    # Replace one provider's call with a slow one so we have time to cancel.
+    original = mock_translator.translate
+
+    async def slow_translate(*args, **kwargs):
+        await asyncio.sleep(10)
+        return await original(*args, **kwargs)
+
+    mock_translator.translate = slow_translate
+
+    task = asyncio.create_task(sched.run_all(page_id))
+    # Yield so the scheduler reaches the slow stage.
+    for _ in range(20):
+        await asyncio.sleep(0.05)
+        if sched._current_run_task is not None:
+            break
+
+    assert sched._current_run_task is not None, "scheduler did not start tracking the run"
+    assert sched.cancel_current_run(page_id) is True
+
+    with pytest.raises(asyncio.CancelledError):
+        await task
+
+    assert sched._current_run_task is None
