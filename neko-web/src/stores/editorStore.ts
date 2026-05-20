@@ -43,6 +43,8 @@ interface EditorState {
   activeFontSize: number | null;
 
   setOverride: (override: TextOverride) => void;
+  setOcrOverride: (regionIndex: number, text: string) => void;
+  setTranslationOverride: (regionIndex: number, text: string) => void;
   removeOverride: (regionIndex: number) => void;
   loadOverrides: (overrides: TextOverride[]) => void;
   toggleLayer: (layer: LayerName) => void;
@@ -81,6 +83,18 @@ export const useEditorStore = create<EditorState>()((set, get) => ({
       redoStack: [],
       dirty: true,
     }));
+  },
+
+  setOcrOverride: (regionIndex, text) => {
+    const prev = get().overrides[regionIndex];
+    const next: TextOverride = { ...(prev ?? { regionIndex }), regionIndex, text };
+    get().setOverride(next);
+  },
+
+  setTranslationOverride: (regionIndex, text) => {
+    const prev = get().overrides[regionIndex];
+    const next: TextOverride = { ...(prev ?? { regionIndex }), regionIndex, text };
+    get().setOverride(next);
   },
 
   removeOverride: (regionIndex) => {

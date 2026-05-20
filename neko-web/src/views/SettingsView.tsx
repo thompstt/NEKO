@@ -1,34 +1,44 @@
-// neko-web/src/views/SettingsView.tsx
-import { useState } from "react";
+/**
+ * SettingsView — the route-level container. Picks which tab to render
+ * based on the `:tab` URL param. Add new tabs by adding a NAV entry to
+ * SettingsShell and a case here.
+ */
+
+import { useParams } from "react-router";
+import SettingsShell from "../components/settings/SettingsShell";
 import ServerTab from "../components/settings/ServerTab";
 import ModelsTab from "../components/settings/ModelsTab";
 import TranslationTab from "../components/settings/TranslationTab";
 
-const TABS = ["Server", "Models", "Translation"] as const;
-
 export default function SettingsView() {
-  const [tab, setTab] = useState<(typeof TABS)[number]>("Server");
-
+  const { tab = "server" } = useParams<{ tab?: string }>();
   return (
-    <div className="h-full overflow-y-auto p-6">
-      <div className="mb-6 flex gap-4 border-b border-neutral-700">
-        {TABS.map((t) => (
-          <button
-            key={t}
-            className={`pb-2 text-sm ${
-              tab === t
-                ? "border-b-2 border-blue-500 text-white"
-                : "text-neutral-400 hover:text-neutral-200"
-            }`}
-            onClick={() => setTab(t)}
-          >
-            {t}
-          </button>
-        ))}
-      </div>
-      {tab === "Server" && <ServerTab />}
-      {tab === "Models" && <ModelsTab />}
-      {tab === "Translation" && <TranslationTab />}
-    </div>
+    <>
+      {tab === "server" && (
+        <SettingsShell
+          title="Server"
+          description="The neko-server is the source of truth for sessions and pipeline state. Set the address and auth."
+        >
+          <ServerTab />
+        </SettingsShell>
+      )}
+      {tab === "models" && (
+        <SettingsShell
+          title="Models"
+          description="One provider runs per stage at a time. Swap freely — models load lazily on first use."
+        >
+          <ModelsTab />
+        </SettingsShell>
+      )}
+      {tab === "translation" && (
+        <SettingsShell
+          title="Translation"
+          description="Language pair, glossary, and which region types route to which stages by default. Per-region overrides live on the canvas."
+        >
+          <TranslationTab />
+        </SettingsShell>
+      )}
+      {/* Add Routing / Export / Shortcuts tabs here when implemented. */}
+    </>
   );
 }

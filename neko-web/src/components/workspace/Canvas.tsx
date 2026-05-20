@@ -226,7 +226,7 @@ export default function Canvas({ pageId, regions, onRegionSelect, onRegionsChang
   }, [drawStart, image, position, scale, regions, onRegionsChange, selectRegion]);
 
   return (
-    <div ref={containerRef} className="h-full w-full overflow-hidden">
+    <div ref={containerRef} className="relative h-full w-full overflow-hidden bg-paper-dk/30">
       <Stage
         ref={stageRef}
         width={containerSize.width}

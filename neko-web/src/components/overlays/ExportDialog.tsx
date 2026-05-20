@@ -1,0 +1,159 @@
+/**
+ * ExportDialog — "manifest for delivery" modal. Confirms format, naming
+ * pattern, destination, and contents before kicking off the chapter export.
+ *
+ * Backed by `api.exportChapter(chapterId, opts)`. The component is dumb
+ * (controlled inputs); persisting export defaults lives in Settings →
+ * Export tab (TODO).
+ */
+
+import { useState } from "react";
+import HankoStamp from "../shared/HankoStamp";
+import SectionLabel from "../shared/SectionLabel";
+import InkButton from "../shared/InkButton";
+import { cn } from "../../util/cn";
+
+type Format = "png" | "jpeg" | "pdf" | "cbz";
+
+interface PageSummary {
+  pageId: string;
+  number: number;
+  done: boolean;
+  flagged?: boolean;
+}
+
+interface Props {
+  open: boolean;
+  seriesName: string;
+  chapterNumber: number;
+  chapterTitle?: string;
+  pages: PageSummary[];
+  defaultDestination: string;
+  onClose: () => void;
+  onExport: (opts: { format: Format; destination: string }) => void;
+}
+
+export default function ExportDialog({ open, seriesName, chapterNumber, chapterTitle, pages, defaultDestination, onClose, onExport }: Props) {
+  const [format, setFormat] = useState<Format>("png");
+
+  if (!open) return null;
+
+  const totalRegions = pages.length * 13; // illustrative — replace with real count
+  const flagged = pages.filter((p) => p.flagged);
+
+  return (
+    <div className="fixed inset-0 z-50 flex items-center justify-center" style={{ background: "rgba(28,22,18,0.32)" }} onClick={onClose}>
+      <div
+        onClick={(e) => e.stopPropagation()}
+        className="w-[660px] max-h-[92vh] bg-page rounded-[2px] shadow-modal flex flex-col overflow-hidden"
+        style={{ transform: "rotate(-0.3deg)" }}
+      >
+        <header className="px-7 pt-5 pb-3.5 border-b-2 border-ink flex justify-between items-start">
+          <div>
+            <SectionLabel>manifest · for delivery</SectionLabel>
+            <h2 className="font-serif text-[26px] font-semibold m-0 mt-1.5">
+              Export Chapter {chapterNumber} —{" "}
+              <span className="italic">{chapterTitle ?? "—"}</span>
+            </h2>
+            <div className="font-serif italic text-[13px] text-ink-2 mt-1">
+              {seriesName} · {pages.length} pages · {new Date().toISOString().slice(0, 10)}
+            </div>
+          </div>
+          <HankoStamp glyph="承認" size={64} outlined tilt={-6} />
+        </header>
+
+        <div className="px-7 py-5 flex-1 overflow-y-auto">
+          <ManifestRow label="format">
+            <div className="flex gap-2">
+              <FormatChip onClick={() => setFormat("png")}   active={format === "png"}>PNG · per page</FormatChip>
+              <FormatChip onClick={() => setFormat("jpeg")}  active={format === "jpeg"}>JPEG · per page</FormatChip>
+              <FormatChip onClick={() => setFormat("pdf")}   active={format === "pdf"}>PDF · single file</FormatChip>
+              <FormatChip onClick={() => setFormat("cbz")}   active={format === "cbz"}>CBZ · archive</FormatChip>
+            </div>
+          </ManifestRow>
+
+          <ManifestRow label="naming">
+            <span className="font-mono text-[13px] text-ink bg-cream px-2.5 py-1 rounded-[2px]">
+              {seriesName.toLowerCase().replace(/\s+/g, "-")}_ch{String(chapterNumber).padStart(2, "0")}_p{`{nnn}`}.{format}
+            </span>
+          </ManifestRow>
+
+          <ManifestRow label="destination">
+            <span className="font-mono text-[12px] text-ink-2">{defaultDestination}</span>
+            <button className="bg-transparent border-0 text-ink-3 font-serif italic text-[12px] cursor-pointer ml-2.5 hover:text-ink">
+              change ›
+            </button>
+          </ManifestRow>
+
+          <ManifestRow label="contents">
+            <div className="font-serif text-[13px] text-ink-2 leading-[1.7]">
+              {pages.length} pages · ≈ {totalRegions} regions
+              {flagged.length > 0 && (
+                <>
+                  <br />
+                  <span className="italic text-ink-3">
+                    {flagged.length} page{flagged.length === 1 ? "" : "s"} flagged for review ({flagged.map((p) => `p. ${p.number}`).join(", ")})
+                  </span>
+                </>
+              )}
+            </div>
+          </ManifestRow>
+
+          <div className="mt-5 pt-4.5" style={{ borderTop: "1px dashed rgba(138,122,102,0.33)" }}>
+            <SectionLabel className="block mb-2.5">pages included</SectionLabel>
+            <div className="flex gap-1 overflow-hidden">
+              {pages.map((p) => (
+                <div
+                  key={p.pageId}
+                  className={cn(
+                    "flex-1 aspect-[2/3] bg-paper-dk rounded-[1px] flex items-end justify-center pb-0.5 font-serif italic text-[8px] text-ink-3",
+                    p.flagged ? "border-[1.5px] border-stickynote" : "border border-ink-3/40",
+                  )}
+                >
+                  {p.number}
+                </div>
+              ))}
+            </div>
+          </div>
+        </div>
+
+        <div className="px-7 py-4 bg-cream border-t border-ink-3/20 flex justify-between items-center">
+          <span className="font-serif italic text-[12px] text-ink-3">
+            Estimated size: 24.3 MB · ready in ~{pages.length * 0.4}s
+          </span>
+          <div className="flex gap-2">
+            <InkButton variant="ghost" onClick={onClose}>cancel</InkButton>
+            <InkButton variant="hanko" onClick={() => onExport({ format, destination: defaultDestination })}>
+              Export & seal
+            </InkButton>
+          </div>
+        </div>
+      </div>
+    </div>
+  );
+}
+
+function ManifestRow({ label, children }: { label: string; children: React.ReactNode }) {
+  return (
+    <div className="grid items-center gap-4.5 py-2.5 border-b border-dotted border-ink-3/30 last:border-b-0" style={{ gridTemplateColumns: "110px 1fr" }}>
+      <span className="label-section">{label}</span>
+      <div className="flex items-center flex-wrap">{children}</div>
+    </div>
+  );
+}
+
+function FormatChip({ active, children, onClick }: { active?: boolean; children: React.ReactNode; onClick: () => void }) {
+  return (
+    <button
+      onClick={onClick}
+      className={cn(
+        "px-2.5 py-1.5 rounded-[2px] font-serif text-[12px] cursor-pointer transition-colors border",
+        active
+          ? "bg-ink text-page border-ink not-italic"
+          : "bg-transparent text-ink-2 border-ink-3/40 italic hover:border-ink",
+      )}
+    >
+      {children}
+    </button>
+  );
+}

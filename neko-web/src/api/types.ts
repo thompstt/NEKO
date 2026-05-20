@@ -26,6 +26,7 @@ export interface FontHints {
   lineSpacing: number;
   direction: string;
   angle: number;
+  fontFamily?: string;
 }
 
 export type RoutingStage = "ocr" | "translate" | "inpaint";
@@ -40,6 +41,7 @@ export interface TextRegion {
   fontHints: FontHints | null;
   // Partial per-region routing override. Missing key falls back to type defaults.
   routing?: RegionRouting | null;
+  routingOverrides?: RegionRouting;
 }
 
 export interface RecognizedText {
@@ -82,9 +84,38 @@ export interface OcrResponse {
   texts: RecognizedText[];
 }
 
+export interface GlossaryEntry {
+  id: string;
+  term: string;
+  gloss: string;
+  note?: string;
+  sourceLang?: "ja";
+  targetLang?: "en";
+}
+
+export interface TranslationAlternate {
+  text: string;
+  source: string;
+  score: number;
+}
+
+export interface StageProgressEvent {
+  type: "stage_progress";
+  pageId: string;
+  stage: PipelineStage;
+  progress: number;
+  current?: number;
+  total?: number;
+  detail?: string;
+}
+
 export interface TranslationResponse {
   translations: TranslatedText[];
+  // Compatibility alias used by some UI components.
+  texts?: TranslatedText[];
 }
+
+export type TranslateResponse = TranslationResponse;
 
 export interface ArtifactResponse {
   artifactUrl: string;
@@ -110,6 +141,20 @@ export interface ConfigResponse {
   ocrRegionTypes: string[];
   translateRegionTypes: string[];
   inpaintRegionTypes: string[];
+  // Optional surfaces consumed by the Reader's Desk settings UI.
+  // The server doesn't return these today; the UI uses sensible fallbacks.
+  baseUrl?: string;
+  version?: string;
+  gpuConcurrency?: number;
+  cpuConcurrency?: number;
+  networkConcurrency?: number;
+  modelCacheDir?: string;
+  sessionsDir?: string;
+  routingDefaults?: Partial<Record<RoutingStage, RegionType[]>>;
+  // Detection tuning knobs surfaced by DetectionTuningPanel.
+  detectionThreshold?: number;
+  detectionMinSize?: number;
+  detectionMaskDilation?: number;
 }
 
 export interface ProviderInfo {
@@ -119,6 +164,8 @@ export interface ProviderInfo {
   resourceType: ResourceType;
   status: ProviderStatus;
   loadProgress: number | null;
+  description?: string;
+  sizeBytes?: number;
 }
 
 export interface ModelInfo {

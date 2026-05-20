@@ -1,4 +1,5 @@
 import { fromApi, toApi } from "./caseConvert";
+import { libraryDb, type GlossaryRow } from "../db/libraryDb";
 
 const DEBUG = localStorage.getItem("neko:debug") === "1";
 
@@ -11,7 +12,7 @@ import type {
   DetectionResponse, OcrResponse, TranslationResponse, ArtifactResponse,
   RunAllResponse, StageResult, ConfigResponse, ProviderInfo, ModelInfo,
   AddModelRequest, SecretsResponse, SecretsUpdate,
-  PageEdits, FontInfo,
+  PageEdits, FontInfo, GlossaryEntry,
 } from "./types";
 
 export class ApiError extends Error {
@@ -145,4 +146,81 @@ export const api = {
   getEdits: (pageId: string) => apiFetch<PageEdits>(`/pages/${pageId}/edits`, { method: "GET" }),
   patchEdits: (pageId: string, edits: Partial<PageEdits>) => apiJson<PageEdits>(`/pages/${pageId}/edits`, "PATCH", edits),
   listFonts: () => apiFetch<FontInfo[]>("/fonts", { method: "GET" }),
+
+  // ── Reader's Desk additions ─────────────────────────────────────────────
+  // The first four expect new neko-server routes. They are stubbed so the UI
+  // compiles and runs against the current server; affordances that depend on
+  // them degrade gracefully when the route 404s.
+
+  /** GET /pages/{id}/image — the raw upload blob (no artifact stage applied). */
+  getOriginalImage: async (pageId: string): Promise<Blob> => {
+    const res = await apiFetchRaw(`/pages/${pageId}/image`);
+    return res.blob();
+  },
+
+  /** POST /pages/{id}/ocr?region={idx} — re-OCR one region. Falls back to a no-op when the route is missing. */
+  ocrRegion: async (pageId: string, regionIndex: number): Promise<void> => {
+    await apiFetchRaw(`/pages/${pageId}/ocr?region=${regionIndex}`, { method: "POST" });
+  },
+
+  /** POST /pages/{id}/translate?region={idx} — re-translate one region. */
+  translateRegion: async (pageId: string, regionIndex: number): Promise<void> => {
+    await apiFetchRaw(`/pages/${pageId}/translate?region=${regionIndex}`, { method: "POST" });
+  },
+
+  /** POST /pages/{id}/cancel — abort the in-flight scheduler invocation. */
+  cancelRun: async (pageId: string): Promise<void> => {
+    await apiFetchRaw(`/pages/${pageId}/cancel`, { method: "POST" });
+  },
+
+  // ── client-side fallbacks (no server dependency) ────────────────────────
+
+  /** Mark a page as ready for delivery. Stored in IndexedDB until the server gains a flag. */
+  markPageDone: async (pageId: string): Promise<void> => {
+    const db = await libraryDb();
+    await db.put("pageFlags", { pageId, markedDone: true });
+  },
+
+  /** Read the per-page delivery flag. */
+  isPageDone: async (pageId: string): Promise<boolean> => {
+    const db = await libraryDb();
+    const row = await db.get("pageFlags", pageId);
+    return !!row?.markedDone;
+  },
+
+  /** Glossary CRUD — IndexedDB-backed until the server grows a glossary store. */
+  getGlossary: async (): Promise<GlossaryEntry[]> => {
+    const db = await libraryDb();
+    const rows = await db.getAll("glossary");
+    return rows.map((r: GlossaryRow) => ({
+      id: r.id,
+      term: r.term,
+      gloss: r.gloss,
+      note: r.note,
+      sourceLang: r.sourceLang as "ja",
+      targetLang: r.targetLang as "en",
+    }));
+  },
+  upsertGlossaryEntry: async (entry: GlossaryEntry): Promise<void> => {
+    const db = await libraryDb();
+    await db.put("glossary", {
+      id: entry.id,
+      term: entry.term,
+      gloss: entry.gloss,
+      note: entry.note,
+      sourceLang: entry.sourceLang ?? "ja",
+      targetLang: entry.targetLang ?? "en",
+    });
+  },
+  deleteGlossaryEntry: async (id: string): Promise<void> => {
+    const db = await libraryDb();
+    await db.delete("glossary", id);
+  },
+
+  // ── compatibility aliases for the new Reader's Desk components ──────────
+  /** Alias for {@link updateConfig} — used by the new Detection tuning panel. */
+  patchConfig: (patch: Partial<ConfigResponse>): Promise<ConfigResponse> =>
+    apiJson<ConfigResponse>("/config", "PUT", patch),
+  /** Alias for {@link detect} — used by the new Detection tuning panel. */
+  runDetect: (pageId: string) => stageRequest<DetectionResponse>(`/pages/${pageId}/detect`),
 };

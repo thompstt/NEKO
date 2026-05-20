@@ -32,6 +32,17 @@ export interface LibraryPage {
   sortOrder: number;
 }
 
+export type Page = LibraryPage;
+
+export interface GlossaryRow {
+  id: string;
+  term: string;
+  gloss: string;
+  note?: string;
+  sourceLang: string;
+  targetLang: string;
+}
+
 interface NekoLibraryDB extends DBSchema {
   series: {
     key: string;
@@ -48,6 +59,14 @@ interface NekoLibraryDB extends DBSchema {
     value: LibraryPage;
     indexes: { "by-chapter": string };
   };
+  glossary: {
+    key: string;
+    value: GlossaryRow;
+  };
+  pageFlags: {
+    key: string;
+    value: { pageId: string; markedDone: boolean };
+  };
 }
 
 let dbPromise: Promise<IDBPDatabase<NekoLibraryDB>> | null = null;
@@ -58,16 +77,22 @@ export function _resetDbForTesting(): void {
 
 export function libraryDb(): Promise<IDBPDatabase<NekoLibraryDB>> {
   if (!dbPromise) {
-    dbPromise = openDB<NekoLibraryDB>("neko-library", 1, {
-      upgrade(db) {
-        const seriesStore = db.createObjectStore("series", { keyPath: "id" });
-        seriesStore.createIndex("by-updated", "updatedAt");
+    dbPromise = openDB<NekoLibraryDB>("neko-library", 2, {
+      upgrade(db, oldVersion) {
+        if (oldVersion < 1) {
+          const seriesStore = db.createObjectStore("series", { keyPath: "id" });
+          seriesStore.createIndex("by-updated", "updatedAt");
 
-        const chaptersStore = db.createObjectStore("chapters", { keyPath: "id" });
-        chaptersStore.createIndex("by-series", "seriesId");
+          const chaptersStore = db.createObjectStore("chapters", { keyPath: "id" });
+          chaptersStore.createIndex("by-series", "seriesId");
 
-        const pagesStore = db.createObjectStore("pages", { keyPath: "id" });
-        pagesStore.createIndex("by-chapter", "chapterId");
+          const pagesStore = db.createObjectStore("pages", { keyPath: "id" });
+          pagesStore.createIndex("by-chapter", "chapterId");
+        }
+        if (oldVersion < 2) {
+          db.createObjectStore("glossary", { keyPath: "id" });
+          db.createObjectStore("pageFlags", { keyPath: "pageId" });
+        }
       },
     });
   }

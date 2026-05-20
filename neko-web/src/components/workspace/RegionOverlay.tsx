@@ -3,9 +3,9 @@ import { Line, Rect } from "react-konva";
 import type { TextRegion, RegionType } from "../../api/types";
 
 const REGION_COLORS: Record<RegionType, string> = {
-  bubble: "#3b82f6",
-  caption: "#f97316",
-  sfx: "#22c55e",
+  bubble: "#7d4cc6",  // stage-detect purple
+  caption: "#1f8a5a", // stage-translate emerald
+  sfx: "#c8332b",     // hanko vermillion
 };
 
 interface Props {
@@ -28,6 +28,9 @@ function RegionOverlay({
   const sx = isNormalized ? imageWidth : 1;
   const sy = isNormalized ? imageHeight : 1;
 
+  const dash = region.regionType === "sfx" ? [6, 4] : undefined;
+  const cornerRadius = region.regionType === "bubble" ? 24 : 2;
+
   if (region.contourPoints.length > 2) {
     const points = region.contourPoints.flatMap(([px, py]) => [
       px * sx,
@@ -39,10 +42,10 @@ function RegionOverlay({
         closed
         fill={color}
         fillEnabled
-        opacity={selected ? 0.25 : 0.12}
+        opacity={selected ? 0.18 : 0.08}
         stroke={color}
-        strokeWidth={selected ? 4 : 2.5}
-        dash={region.regionType === "caption" ? [6, 3] : undefined}
+        strokeWidth={selected ? 3 : 1.5}
+        dash={dash}
         onClick={() => onSelect(index)}
         onTap={() => onSelect(index)}
       />
@@ -56,10 +59,11 @@ function RegionOverlay({
       width={(x1 - x0) * sx}
       height={(y1 - y0) * sy}
       fill={color}
-      opacity={selected ? 0.25 : 0.12}
+      opacity={selected ? 0.18 : 0.08}
       stroke={color}
-      strokeWidth={selected ? 4 : 2.5}
-      dash={region.regionType === "caption" ? [6, 3] : undefined}
+      strokeWidth={selected ? 3 : 1.5}
+      cornerRadius={cornerRadius}
+      dash={dash}
       onClick={() => onSelect(index)}
       onTap={() => onSelect(index)}
     />
