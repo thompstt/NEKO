@@ -582,3 +582,23 @@ class TestSessionFontHintsSerialization:
         assert reloaded_result.mask is not None
         assert reloaded_result.mask.shape == (100, 200)
         assert reloaded_result.regions[0].font_hints.text_color == (128, 64, 32)
+
+
+def test_create_writes_thumbnail(tmp_path):
+    from PIL import Image
+    from io import BytesIO
+    # 800x1200 white PNG so the thumbnail actually downscales
+    img = Image.new("RGB", (800, 1200), color="white")
+    buf = BytesIO()
+    img.save(buf, format="PNG")
+    image_bytes = buf.getvalue()
+
+    manager = SessionManager(tmp_path)
+    session = manager.create(image_bytes)
+
+    thumb_path = tmp_path / session.id / "thumbnail.jpg"
+    assert thumb_path.exists(), "thumbnail.jpg must be written next to image.png"
+    thumb = Image.open(thumb_path)
+    assert thumb.format == "JPEG"
+    assert thumb.width == 400, "target width is 400px"
+    assert thumb.height < 1200, "must be downscaled"
