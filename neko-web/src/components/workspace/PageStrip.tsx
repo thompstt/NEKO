@@ -12,6 +12,7 @@ import { api } from "../../api/client";
 import type { PipelineStage } from "../../api/types";
 import SectionLabel from "../shared/SectionLabel";
 import ProgressDots from "../shared/ProgressDots";
+import PageThumb from "../shared/PageThumb";
 
 interface Props {
   chapterId: string | null;
@@ -59,16 +60,25 @@ export default function PageStrip({ chapterId, currentPageId }: Props) {
             <button
               key={r.pageId}
               onClick={() => navigate(`/workspace/${r.pageId}`)}
-              className={`relative aspect-[2/3] flex flex-col justify-between p-1 rounded-[2px] cursor-pointer transition-colors ${
+              className={`relative aspect-[2/3] overflow-hidden rounded-[2px] cursor-pointer transition-colors ${
                 sel
                   ? "bg-page border-[1.5px] border-hanko"
                   : "bg-paper-dk border border-ink-3/30 hover:border-ink-3"
               }`}
             >
-              <span className={`font-serif italic text-[10px] ${sel ? "text-hanko font-semibold" : "text-ink-3"}`}>
+              <div className="absolute inset-0">
+                <PageThumb pageId={r.pageId} />
+              </div>
+              <span
+                className={`absolute top-1 left-1 px-1 rounded-sm font-serif italic text-[10px] bg-paper/85 ${
+                  sel ? "text-hanko font-semibold" : "text-ink-3"
+                }`}
+              >
                 {String(r.sortOrder + 1).padStart(3, "0")}
               </span>
-              <ProgressDots done={r.completedStages} size={4} gap={2} />
+              <div className="absolute bottom-1 left-1 right-1 flex bg-paper/85 rounded-sm px-1 py-0.5">
+                <ProgressDots done={r.completedStages} size={4} gap={2} />
+              </div>
             </button>
           );
         })}
