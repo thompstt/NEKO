@@ -83,6 +83,7 @@ export default function ChapterView() {
       const db = await libraryDb();
       const ch = await db.get("chapters", chapterId);
       if (!ch) return;
+      const baseSortOrder = ch.pageIds.length;
       for (let i = 0; i < files.length; i++) {
         try {
           const result = await api.uploadPage(files[i]);
@@ -94,7 +95,7 @@ export default function ChapterView() {
             serverPageId: result.pageId,
             originalBlob: files[i],
             thumbnailBlob: thumb,
-            sortOrder: ch.pageIds.length + i,
+            sortOrder: baseSortOrder + i,
           };
           await db.put("pages", row);
           ch.pageIds.push(result.pageId);
