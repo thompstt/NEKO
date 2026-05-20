@@ -6,11 +6,12 @@
  * directly; the Reader's Desk theme inserts this intermediate page-grid step.
  */
 
-import { useEffect, useState } from "react";
-import { useParams } from "react-router";
-import { libraryDb, type Chapter, type Page } from "../db/libraryDb";
+import { useCallback, useEffect, useRef, useState } from "react";
+import { useNavigate, useParams } from "react-router";
+import { libraryDb, type Chapter, type LibraryPage, type Page } from "../db/libraryDb";
 import { api } from "../api/client";
 import type { PipelineStage } from "../api/types";
+import { useToastStore } from "../stores/toastStore";
 import DeskHeader from "../components/shared/DeskHeader";
 import SectionLabel from "../components/shared/SectionLabel";
 import PipelineStamps from "../components/shared/PipelineStamps";
@@ -21,41 +22,108 @@ interface PageDetail extends Page {
   completedStages: PipelineStage[];
 }
 
+function makeThumbnail(file: File): Promise<Blob> {
+  return new Promise((resolve, reject) => {
+    const img = new Image();
+    img.onload = () => {
+      const canvas = document.createElement("canvas");
+      const scale = 200 / img.width;
+      canvas.width = 200;
+      canvas.height = img.height * scale;
+      canvas.getContext("2d")!.drawImage(img, 0, 0, canvas.width, canvas.height);
+      canvas.toBlob((b) => (b ? resolve(b) : reject(new Error("canvas.toBlob returned null"))), "image/jpeg", 0.7);
+    };
+    img.onerror = () => reject(new Error("image decode failed"));
+    img.src = URL.createObjectURL(file);
+  });
+}
+
 export default function ChapterView() {
   const { chapterId } = useParams<{ chapterId: string }>();
+  const navigate = useNavigate();
+  const toast = useToastStore((s) => s.show);
   const [chapter, setChapter] = useState<Chapter | null>(null);
   const [seriesName, setSeriesName] = useState<string>("");
   const [pages, setPages] = useState<PageDetail[]>([]);
+  const [uploading, setUploading] = useState(false);
+  const fileInputRef = useRef<HTMLInputElement>(null);
 
-  useEffect(() => {
+  const refresh = useCallback(async () => {
     if (!chapterId) return;
-    let cancelled = false;
-    (async () => {
+    const db = await libraryDb();
+    const ch = await db.get("chapters", chapterId);
+    if (!ch) return;
+    setChapter(ch);
+    const series = await db.get("series", ch.seriesId);
+    setSeriesName(series?.name ?? "");
+
+    const list = await db.getAllFromIndex("pages", "by-chapter", chapterId);
+    list.sort((a, b) => a.sortOrder - b.sortOrder);
+    const detailed = await Promise.all(
+      list.map(async (p) => {
+        try {
+          const detail = await api.getPage(p.serverPageId);
+          return { ...p, completedStages: detail.completedStages as PipelineStage[] };
+        } catch {
+          return { ...p, completedStages: [] as PipelineStage[] };
+        }
+      }),
+    );
+    setPages(detailed);
+  }, [chapterId]);
+
+  useEffect(() => { refresh(); }, [refresh]);
+
+  const handleFiles = useCallback(async (files: File[]) => {
+    if (!chapterId || files.length === 0) return;
+    setUploading(true);
+    try {
       const db = await libraryDb();
       const ch = await db.get("chapters", chapterId);
-      if (!ch || cancelled) return;
-      setChapter(ch);
-      const series = await db.get("series", ch.seriesId);
-      if (cancelled) return;
-      setSeriesName(series?.name ?? "");
+      if (!ch) return;
+      for (let i = 0; i < files.length; i++) {
+        try {
+          const result = await api.uploadPage(files[i]);
+          let thumb: Blob | undefined;
+          try { thumb = await makeThumbnail(files[i]); } catch { /* leave undefined */ }
+          const row: LibraryPage = {
+            id: crypto.randomUUID(),
+            chapterId,
+            serverPageId: result.pageId,
+            originalBlob: files[i],
+            thumbnailBlob: thumb,
+            sortOrder: ch.pageIds.length + i,
+          };
+          await db.put("pages", row);
+          ch.pageIds.push(result.pageId);
+        } catch (err) {
+          toast(`Upload failed for ${files[i].name}: ${(err as Error).message}`, "error");
+        }
+      }
+      ch.updatedAt = new Date();
+      await db.put("chapters", ch);
+      await refresh();
+    } finally {
+      setUploading(false);
+    }
+  }, [chapterId, refresh, toast]);
 
-      const list = await db.getAllFromIndex("pages", "by-chapter", chapterId);
-      list.sort((a, b) => a.sortOrder - b.sortOrder);
-      const detailed = await Promise.all(
-        list.map(async (p) => {
-          try {
-            const detail = await api.getPage(p.serverPageId);
-            return { ...p, completedStages: detail.completedStages as PipelineStage[] };
-          } catch {
-            return { ...p, completedStages: [] as PipelineStage[] };
-          }
-        }),
-      );
-      if (cancelled) return;
-      setPages(detailed);
-    })();
-    return () => { cancelled = true; };
-  }, [chapterId]);
+  const onDrop = useCallback(async (e: React.DragEvent) => {
+    e.preventDefault();
+    const files = Array.from(e.dataTransfer.files).filter((f) => f.type.startsWith("image/"));
+    await handleFiles(files);
+  }, [handleFiles]);
+
+  const onFileInput = useCallback(async (e: React.ChangeEvent<HTMLInputElement>) => {
+    const files = e.target.files ? Array.from(e.target.files) : [];
+    await handleFiles(files);
+    e.target.value = "";
+  }, [handleFiles]);
+
+  const openFirstPage = useCallback(() => {
+    const first = pages[0];
+    if (first) navigate(`/workspace/${first.serverPageId}`);
+  }, [pages, navigate]);
 
   if (!chapter) return null;
 
@@ -66,7 +134,11 @@ export default function ChapterView() {
   const inFlightCount = pages.filter((p) => p.completedStages.length > 0 && p.completedStages.length < 5).length;
 
   return (
-    <div className="bg-desk h-full flex flex-col font-sans text-ink">
+    <div
+      className="bg-desk h-full flex flex-col font-sans text-ink"
+      onDragOver={(e) => e.preventDefault()}
+      onDrop={onDrop}
+    >
       <DeskHeader
         section="Library"
         crumbs={[
@@ -75,10 +147,21 @@ export default function ChapterView() {
         ]}
         right={
           <>
-            <InkButton variant="ghost" small>Upload pages</InkButton>
-            <InkButton variant="primary">Open workspace</InkButton>
+            <InkButton variant="ghost" small onClick={() => fileInputRef.current?.click()}>
+              {uploading ? "Uploading…" : "Upload pages"}
+            </InkButton>
+            <InkButton variant="primary" onClick={openFirstPage}>Open workspace</InkButton>
           </>
         }
+      />
+
+      <input
+        ref={fileInputRef}
+        type="file"
+        accept="image/*"
+        multiple
+        className="hidden"
+        onChange={onFileInput}
       />
 
       <div className="px-10 pt-5 pb-4 border-b border-ink-3/15 flex items-end justify-between gap-6">
@@ -108,20 +191,22 @@ export default function ChapterView() {
               completedStages={p.completedStages}
             />
           ))}
-          <UploadTile />
+          <UploadTile uploading={uploading} onClick={() => fileInputRef.current?.click()} />
         </div>
       </main>
     </div>
   );
 }
 
-function UploadTile() {
+function UploadTile({ uploading, onClick }: { uploading: boolean; onClick: () => void }) {
   return (
     <button
-      className="aspect-[2/3] border-[1.5px] border-dashed border-ink-3/40 rounded-[2px] flex flex-col items-center justify-center gap-2 text-ink-3 cursor-pointer bg-transparent hover:bg-cream transition-colors"
+      onClick={onClick}
+      disabled={uploading}
+      className="aspect-[2/3] border-[1.5px] border-dashed border-ink-3/40 rounded-[2px] flex flex-col items-center justify-center gap-2 text-ink-3 cursor-pointer bg-transparent hover:bg-cream transition-colors disabled:cursor-wait"
     >
       <span className="font-serif italic text-[28px] leading-none text-ink-2">↑</span>
-      <span className="font-serif italic text-[12px]">drop pages</span>
+      <span className="font-serif italic text-[12px]">{uploading ? "uploading…" : "drop pages"}</span>
       <span className="font-serif italic text-[10px] text-ink-4">or click to upload</span>
     </button>
   );
