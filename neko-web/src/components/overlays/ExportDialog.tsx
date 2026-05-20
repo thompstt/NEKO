@@ -12,8 +12,7 @@ import HankoStamp from "../shared/HankoStamp";
 import SectionLabel from "../shared/SectionLabel";
 import InkButton from "../shared/InkButton";
 import { cn } from "../../util/cn";
-
-type Format = "png" | "jpeg" | "pdf" | "cbz";
+import { useChapterExport, type ExportFormat } from "../../hooks/useChapterExport";
 
 interface PageSummary {
   pageId: string;
@@ -24,17 +23,36 @@ interface PageSummary {
 
 interface Props {
   open: boolean;
+  chapterId: string;
   seriesName: string;
   chapterNumber: number;
   chapterTitle?: string;
   pages: PageSummary[];
   defaultDestination: string;
   onClose: () => void;
-  onExport: (opts: { format: Format; destination: string }) => void;
+  onExport?: (opts: { format: ExportFormat; destination: string }) => void;
 }
 
-export default function ExportDialog({ open, seriesName, chapterNumber, chapterTitle, pages, defaultDestination, onClose, onExport }: Props) {
-  const [format, setFormat] = useState<Format>("png");
+export default function ExportDialog({ open, chapterId, seriesName, chapterNumber, chapterTitle, pages, defaultDestination, onClose, onExport }: Props) {
+  const [format, setFormat] = useState<ExportFormat>("cbz");
+  const { start, cancel, progress } = useChapterExport();
+  const busy = progress !== null && progress.phase !== "complete";
+
+  async function handleExport() {
+    onExport?.({ format, destination: defaultDestination });
+    const blob = await start(chapterId, format);
+    if (!blob) return;
+    const url = URL.createObjectURL(blob);
+    const ext = format === "cbz" ? "cbz" : format === "pdf" ? "pdf" : "zip";
+    const a = document.createElement("a");
+    a.href = url;
+    a.download = `chapter.${ext}`;
+    document.body.appendChild(a);
+    a.click();
+    a.remove();
+    URL.revokeObjectURL(url);
+    onClose();
+  }
 
   if (!open) return null;
 
@@ -65,10 +83,10 @@ export default function ExportDialog({ open, seriesName, chapterNumber, chapterT
         <div className="px-7 py-5 flex-1 overflow-y-auto">
           <ManifestRow label="format">
             <div className="flex gap-2">
-              <FormatChip onClick={() => setFormat("png")}   active={format === "png"}>PNG · per page</FormatChip>
-              <FormatChip onClick={() => setFormat("jpeg")}  active={format === "jpeg"}>JPEG · per page</FormatChip>
-              <FormatChip onClick={() => setFormat("pdf")}   active={format === "pdf"}>PDF · single file</FormatChip>
-              <FormatChip onClick={() => setFormat("cbz")}   active={format === "cbz"}>CBZ · archive</FormatChip>
+              <FormatChip onClick={() => setFormat("png")}  active={format === "png"}  disabled={busy}>PNG · per page</FormatChip>
+              <FormatChip onClick={() => setFormat("jpeg")} active={format === "jpeg"} disabled={busy}>JPEG · per page</FormatChip>
+              <FormatChip onClick={() => setFormat("pdf")}  active={format === "pdf"}  disabled={busy}>PDF · single file</FormatChip>
+              <FormatChip onClick={() => setFormat("cbz")}  active={format === "cbz"}  disabled={busy}>CBZ · archive</FormatChip>
             </div>
           </ManifestRow>
 
@@ -99,6 +117,23 @@ export default function ExportDialog({ open, seriesName, chapterNumber, chapterT
             </div>
           </ManifestRow>
 
+          {progress && (
+            <div className="mt-4">
+              <div className="font-serif italic text-[12px] text-ink-3 mb-1">
+                {progress.phase} · {progress.done} / {progress.total}
+              </div>
+              <div className="h-1 bg-rule-soft rounded-full">
+                <div
+                  className="h-full bg-ink-2 rounded-full transition-[width]"
+                  style={{ width: `${(progress.done / Math.max(1, progress.total)) * 100}%` }}
+                />
+              </div>
+              <button onClick={cancel} className="mt-2 text-[12px] italic text-hanko-dk hover:text-hanko">
+                cancel
+              </button>
+            </div>
+          )}
+
           <div className="mt-5 pt-4.5" style={{ borderTop: "1px dashed rgba(138,122,102,0.33)" }}>
             <SectionLabel className="block mb-2.5">pages included</SectionLabel>
             <div className="flex gap-1 overflow-hidden">
@@ -122,9 +157,9 @@ export default function ExportDialog({ open, seriesName, chapterNumber, chapterT
             Estimated size: 24.3 MB · ready in ~{pages.length * 0.4}s
           </span>
           <div className="flex gap-2">
-            <InkButton variant="ghost" onClick={onClose}>cancel</InkButton>
-            <InkButton variant="hanko" onClick={() => onExport({ format, destination: defaultDestination })}>
-              Export & seal
+            <InkButton variant="ghost" onClick={onClose} disabled={busy}>cancel</InkButton>
+            <InkButton variant="hanko" onClick={handleExport} disabled={busy}>
+              {busy ? "Exporting…" : "Export & seal"}
             </InkButton>
           </div>
         </div>
@@ -142,15 +177,17 @@ function ManifestRow({ label, children }: { label: string; children: React.React
   );
 }
 
-function FormatChip({ active, children, onClick }: { active?: boolean; children: React.ReactNode; onClick: () => void }) {
+function FormatChip({ active, children, onClick, disabled }: { active?: boolean; children: React.ReactNode; onClick: () => void; disabled?: boolean }) {
   return (
     <button
       onClick={onClick}
+      disabled={disabled}
       className={cn(
         "px-2.5 py-1.5 rounded-[2px] font-serif text-[12px] cursor-pointer transition-colors border",
         active
           ? "bg-ink text-page border-ink not-italic"
           : "bg-transparent text-ink-2 border-ink-3/40 italic hover:border-ink",
+        disabled && "opacity-50 cursor-not-allowed",
       )}
     >
       {children}
