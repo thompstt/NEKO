@@ -54,6 +54,25 @@ describe("useChapterExport", () => {
     expect(Object.keys(zip.files).sort()).toEqual(["001.png", "002.png"]);
   });
 
+  it("re-encodes pages as JPEG when format=jpeg", async () => {
+    const { api } = await import("../../api/client");
+    (api.getPage as ReturnType<typeof vi.fn>).mockResolvedValue({ completedStages: ["render"] });
+    (api.getArtifactBlob as ReturnType<typeof vi.fn>).mockResolvedValue(
+      new Blob([new Uint8Array([0x89, 0x50, 0x4e, 0x47])], { type: "image/png" }),
+    );
+
+    const chapterId = await seedChapter();
+    const { result } = renderHook(() => useChapterExport());
+
+    let blob: Blob | null = null;
+    await act(async () => {
+      blob = await result.current.start(chapterId, "jpeg");
+    });
+    expect(blob).not.toBeNull();
+    const zip = await JSZip.loadAsync(blob!);
+    expect(Object.keys(zip.files).sort()).toEqual(["001.jpg", "002.jpg"]);
+  });
+
   it("falls back to original image when render artifact is missing", async () => {
     const { api } = await import("../../api/client");
     (api.getPage as ReturnType<typeof vi.fn>)
