@@ -44,6 +44,7 @@ def _build_test_app(sessions, scheduler, registry, event_bus, config=None) -> Fa
         "port": 8080,
         "active_providers": {},
         "ocr_region_types": ["caption"],
+        "translate_region_types": ["caption"],
         "inpaint_region_types": ["caption"],
         "ctd_tiled": True,
         "ctd_tile_overlap": 0,

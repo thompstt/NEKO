@@ -97,7 +97,12 @@ class MockRenderer(RendererProvider):
     @property
     def is_loaded(self) -> bool:
         return self._loaded
-    async def render(self, image: bytes, translations: list[TranslatedText]) -> bytes:
+    async def render(
+        self,
+        image: bytes,
+        translations: list[TranslatedText],
+        overrides: list | None = None,
+    ) -> bytes:
         return image
 
 
