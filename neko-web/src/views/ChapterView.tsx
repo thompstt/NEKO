@@ -17,6 +17,7 @@ import SectionLabel from "../components/shared/SectionLabel";
 import PipelineStamps from "../components/shared/PipelineStamps";
 import InkButton from "../components/shared/InkButton";
 import PageTile from "../components/library/PageTile";
+import ExportDialog from "../components/overlays/ExportDialog";
 
 interface PageDetail extends Page {
   completedStages: PipelineStage[];
@@ -46,6 +47,7 @@ export default function ChapterView() {
   const [seriesName, setSeriesName] = useState<string>("");
   const [pages, setPages] = useState<PageDetail[]>([]);
   const [uploading, setUploading] = useState(false);
+  const [exportOpen, setExportOpen] = useState(false);
   const fileInputRef = useRef<HTMLInputElement>(null);
 
   const refresh = useCallback(async () => {
@@ -150,6 +152,13 @@ export default function ChapterView() {
             <InkButton variant="ghost" small onClick={() => fileInputRef.current?.click()}>
               {uploading ? "Uploading…" : "Upload pages"}
             </InkButton>
+            <InkButton
+              variant="ghost"
+              small
+              onClick={() => setExportOpen(true)}
+            >
+              Export
+            </InkButton>
             <InkButton variant="primary" onClick={openFirstPage}>Open workspace</InkButton>
           </>
         }
@@ -194,6 +203,21 @@ export default function ChapterView() {
           <UploadTile uploading={uploading} onClick={() => fileInputRef.current?.click()} />
         </div>
       </main>
+
+      <ExportDialog
+        open={exportOpen}
+        chapterId={chapter.id}
+        seriesName={seriesName}
+        chapterNumber={chapter.number}
+        chapterTitle={chapter.title}
+        pages={pages.map((p) => ({
+          pageId: p.serverPageId,
+          number: p.sortOrder + 1,
+          done: p.completedStages.length === 5,
+        }))}
+        defaultDestination={`~/Downloads/${seriesName || "neko"}_ch${String(chapter.number).padStart(2, "0")}`}
+        onClose={() => setExportOpen(false)}
+      />
     </div>
   );
 }
