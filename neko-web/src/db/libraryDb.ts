@@ -57,7 +57,10 @@ interface NekoLibraryDB extends DBSchema {
   pages: {
     key: string;
     value: LibraryPage;
-    indexes: { "by-chapter": string };
+    indexes: {
+      "by-chapter": string;
+      "by-pageId": string;
+    };
   };
   glossary: {
     key: string;
@@ -77,8 +80,8 @@ export function _resetDbForTesting(): void {
 
 export function libraryDb(): Promise<IDBPDatabase<NekoLibraryDB>> {
   if (!dbPromise) {
-    dbPromise = openDB<NekoLibraryDB>("neko-library", 2, {
-      upgrade(db, oldVersion) {
+    dbPromise = openDB<NekoLibraryDB>("neko-library", 3, {
+      upgrade(db, oldVersion, _newVersion, tx) {
         if (oldVersion < 1) {
           const seriesStore = db.createObjectStore("series", { keyPath: "id" });
           seriesStore.createIndex("by-updated", "updatedAt");
@@ -92,6 +95,12 @@ export function libraryDb(): Promise<IDBPDatabase<NekoLibraryDB>> {
         if (oldVersion < 2) {
           db.createObjectStore("glossary", { keyPath: "id" });
           db.createObjectStore("pageFlags", { keyPath: "pageId" });
+        }
+        if (oldVersion < 3) {
+          const pages = tx.objectStore("pages");
+          if (!pages.indexNames.contains("by-pageId")) {
+            pages.createIndex("by-pageId", "serverPageId");
+          }
         }
       },
     });

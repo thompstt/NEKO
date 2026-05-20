@@ -1,6 +1,6 @@
 import "fake-indexeddb/auto";
 import { describe, it, expect, beforeEach } from "vitest";
-import { libraryDb, _resetDbForTesting, type Series, type Chapter } from "../libraryDb";
+import { libraryDb, _resetDbForTesting, type Series, type Chapter, type LibraryPage } from "../libraryDb";
 
 beforeEach(async () => {
   _resetDbForTesting();
@@ -93,5 +93,20 @@ describe("pages", () => {
     const results = await db.getAllFromIndex("pages", "by-chapter", chapterId);
     expect(results).toHaveLength(1);
     expect(results[0].serverPageId).toBe("srv-1");
+  });
+
+  it("queries pages by serverPageId via the by-pageId index", async () => {
+    const db = await libraryDb();
+    const page: LibraryPage = {
+      id: "client-uuid-1",
+      chapterId: "chap-1",
+      serverPageId: "srv-99",
+      sortOrder: 0,
+    };
+    await db.put("pages", page);
+
+    const matches = await db.getAllFromIndex("pages", "by-pageId", "srv-99");
+    expect(matches.length).toBe(1);
+    expect(matches[0].id).toBe("client-uuid-1");
   });
 });
