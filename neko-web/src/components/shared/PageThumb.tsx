@@ -1,57 +1,66 @@
 /**
- * PageThumb — preview of a page as a small image.
+ * PageThumb — small preview of a page.
  *
- * Prefers the **rendered** artifact (the final composited page) when available;
- * falls back to the inpainted artifact, then to the original upload.
- *
- * NOTE for Claude Code: this assumes the server exposes:
- *   GET /pages/{id}/image                    (raw upload)
- *   GET /pages/{id}/artifacts/{stage}        (already in api/client.ts via getArtifactBlob)
- *
- * Adjust the URL fn below if the route differs.
+ * Fetches the compressed 400px JPEG from /pages/{id}/thumbnail, caches the
+ * blob in libraryDb.pages.thumbnailBlob, and renders an <img>. The thumbnail
+ * always represents the *original* upload — translation progress is
+ * conveyed by ProgressDots underneath the tile.
  */
 
 import { useEffect, useState } from "react";
 import { api } from "../../api/client";
-import type { PipelineStage } from "../../api/types";
+import { libraryDb } from "../../db/libraryDb";
 
 interface Props {
-  pageId: string;
-  completedStages: PipelineStage[];
+  pageId: string;          // serverPageId
   alt?: string;
   className?: string;
 }
 
-export default function PageThumb({ pageId, completedStages, alt = "page", className }: Props) {
+async function readCached(pageId: string): Promise<Blob | null> {
+  const db = await libraryDb();
+  const rows = await db.getAllFromIndex("pages", "by-pageId", pageId);
+  return rows[0]?.thumbnailBlob ?? null;
+}
+
+async function writeCached(pageId: string, blob: Blob): Promise<void> {
+  const db = await libraryDb();
+  const rows = await db.getAllFromIndex("pages", "by-pageId", pageId);
+  const row = rows[0];
+  if (!row) return; // not in library — skip caching, harmless
+  await db.put("pages", { ...row, thumbnailBlob: blob });
+}
+
+export default function PageThumb({ pageId, alt = "page", className }: Props) {
   const [url, setUrl] = useState<string | null>(null);
 
   useEffect(() => {
-    // Pick the best available preview.
-    let stage: "render" | "inpaint" | null = null;
-    if (completedStages.includes("render")) stage = "render";
-    else if (completedStages.includes("inpaint")) stage = "inpaint";
-
     let revoked = false;
-    let blobUrl: string | null = null;
+    let objectUrl: string | null = null;
 
     (async () => {
+      const cached = await readCached(pageId);
+      if (cached) {
+        objectUrl = URL.createObjectURL(cached);
+        if (!revoked) setUrl(objectUrl);
+        return;
+      }
       try {
-        const blob = stage
-          ? await api.getArtifactBlob(pageId, stage)
-          : await api.getOriginalImage(pageId); // assumed; see comment above
+        const blob = await api.getThumbnail(pageId);
         if (revoked) return;
-        blobUrl = URL.createObjectURL(blob);
-        setUrl(blobUrl);
+        await writeCached(pageId, blob);
+        objectUrl = URL.createObjectURL(blob);
+        if (!revoked) setUrl(objectUrl);
       } catch {
-        // ignore — fall through to placeholder
+        // ignore — placeholder stays visible
       }
     })();
 
     return () => {
       revoked = true;
-      if (blobUrl) URL.revokeObjectURL(blobUrl);
+      if (objectUrl) URL.revokeObjectURL(objectUrl);
     };
-  }, [pageId, completedStages.join(",")]);
+  }, [pageId]);
 
   if (!url) {
     return (

@@ -37,7 +37,7 @@ export default function PageTile({ pageId, pageNumber, completedStages, current,
       >
         {/* the page itself */}
         <div className="aspect-[2/3] bg-page shadow-cover relative overflow-hidden rounded-[2px]">
-          <PageThumb pageId={pageId} completedStages={completedStages} alt={`page ${pageNumber}`} />
+          <PageThumb pageId={pageId} alt={`page ${pageNumber}`} />
 
           {/* hanko "完" stamp on done pages */}
           {isDone && (
