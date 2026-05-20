@@ -158,6 +158,12 @@ export const api = {
     return res.blob();
   },
 
+  /** GET /pages/{id}/thumbnail — 400px JPEG. */
+  getThumbnail: async (pageId: string): Promise<Blob> => {
+    const res = await apiFetchRaw(`/pages/${pageId}/thumbnail`);
+    return res.blob();
+  },
+
   /** POST /pages/{id}/cancel — abort the in-flight scheduler invocation. */
   cancelRun: async (pageId: string): Promise<void> => {
     await apiFetchRaw(`/pages/${pageId}/cancel`, { method: "POST" });
