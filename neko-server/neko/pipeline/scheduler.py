@@ -383,8 +383,12 @@ class PipelineScheduler:
                 auxiliaries = self._registry.get_auxiliaries(PipelineStage.DETECT)
                 if auxiliaries:
                     # Auxiliary calls install their own recorder; clear ours during
-                    # the fan-out so the primary's phases aren't polluted.
+                    # the fan-out so the primary's phases aren't polluted. The token
+                    # is consumed here — set it to None so cleanup below skips its
+                    # reset if cancellation interrupts the fan-out before we
+                    # reinstall the recorder.
                     reset_recorder(token)
+                    token = None
                     aux_start = time.perf_counter()
                     result = await self._run_detect_auxiliaries(
                         result, session.image, auxiliaries, page_id,
@@ -397,12 +401,13 @@ class PipelineScheduler:
             persist_ms = (time.perf_counter() - persist_start) * 1000.0
         except asyncio.CancelledError:
             # Only emit the SSE for standalone stage cancels — run_all has its
-            # own handler that will emit one event for the whole run.
+            # own handler that will emit one event for the whole run. Publish on
+            # the "run_cancelled" channel so EventBus tags type=run_cancelled
+            # (the bus overwrites event["type"] with the channel name).
             if owns_current_task and self._event_bus is not None:
                 await self._event_bus.publish(
-                    page_id,
+                    "run_cancelled",
                     {
-                        "type": "run_cancelled",
                         "page_id": page_id,
                         "run_id": run_id,
                         "executed": [],
@@ -410,7 +415,8 @@ class PipelineScheduler:
                 )
             raise
         finally:
-            reset_recorder(token)
+            if token is not None:
+                reset_recorder(token)
             if owns_current_task:
                 self._current_run_task = None
 
@@ -471,9 +477,8 @@ class PipelineScheduler:
         except asyncio.CancelledError:
             if self._event_bus is not None:
                 await self._event_bus.publish(
-                    page_id,
+                    "run_cancelled",
                     {
-                        "type": "run_cancelled",
                         "page_id": page_id,
                         "run_id": run_id,
                         "executed": executed,
