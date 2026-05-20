@@ -307,3 +307,21 @@ async def test_get_thumbnail_regenerates_for_legacy_session(
     assert resp.content[:3] == b"\xff\xd8\xff"
     # And it should now be re-cached on disk.
     assert (sessions.session_path(page_id) / "thumbnail.jpg").exists()
+
+
+async def test_cancel_returns_false_when_idle(pages_client, sample_image_bytes):
+    resp = await pages_client.post(
+        "/pages",
+        files={"file": ("p.png", sample_image_bytes, "image/png")},
+    )
+    page_id = resp.json()["page_id"]
+    resp = await pages_client.post(f"/pages/{page_id}/cancel")
+    assert resp.status_code == 200
+    assert resp.json() == {"cancelled": False}
+
+
+async def test_cancel_unknown_page_still_returns_idempotent(pages_client):
+    resp = await pages_client.post("/pages/nonexistent/cancel")
+    # We don't require the page to exist for cancel — it's a scheduler concern.
+    assert resp.status_code == 200
+    assert resp.json() == {"cancelled": False}

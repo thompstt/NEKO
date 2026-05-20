@@ -8,9 +8,10 @@ from fastapi import APIRouter, Depends, HTTPException, Request, UploadFile, File
 from fastapi.responses import FileResponse, JSONResponse, Response
 from PIL import Image
 
-from neko.api.dependencies import get_sessions
+from neko.api.dependencies import get_scheduler, get_sessions
 from neko.core.enums import PipelineStage
 from neko.core.models import DetectionResult, TextRegion
+from neko.pipeline.scheduler import PipelineScheduler
 from neko.pipeline.session import SessionManager, _write_thumbnail
 
 pages_router = APIRouter(prefix="/pages", tags=["pages"])
@@ -103,6 +104,16 @@ async def get_image(page_id: str, sessions: SessionManager = Depends(get_session
     except KeyError:
         raise HTTPException(status_code=404, detail="Page not found")
     return Response(content=session.image, media_type="image/png")
+
+
+@pages_router.post("/{page_id}/cancel")
+async def cancel_run(
+    page_id: str,
+    scheduler: PipelineScheduler = Depends(get_scheduler),
+):
+    """Cancel any in-flight ``run_all``. Idempotent — returns 200 either way."""
+    cancelled = scheduler.cancel_current_run(page_id)
+    return {"cancelled": cancelled}
 
 
 @pages_router.get("/{page_id}/thumbnail")
