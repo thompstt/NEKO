@@ -145,6 +145,16 @@ export default function WorkspaceView() {
       if (event.type === "stage_completed" && "pageId" in event && event.pageId === pageId) {
         usePipelineStore.getState().completeStage(event.stage as PipelineStage);
       }
+      if (event.type === "run_cancelled" && "pageId" in event && event.pageId === pageId) {
+        usePipelineStore.setState((s) => ({
+          ...s,
+          runningStage: null,
+          loadingModel: null,
+          stageProgress: null,
+          error: null,
+        }));
+        toast("Run cancelled", "info");
+      }
       // ... (see existing WorkspaceView for the full body)
     };
     es.onConnected = () => onReconnected();

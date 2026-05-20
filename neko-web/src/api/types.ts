@@ -206,7 +206,8 @@ export type ServerEvent =
   | { type: "model_download_progress"; modelId: string; progress: number }
   | { type: "model_download_complete"; modelId: string }
   | { type: "model_download_cancelled"; modelId: string }
-  | { type: "model_download_error"; modelId: string; error: string };
+  | { type: "model_download_error"; modelId: string; error: string }
+  | { type: "run_cancelled"; pageId: string; runId: string; executed: string[] };
 
 export interface TextOverride {
   regionIndex: number;
