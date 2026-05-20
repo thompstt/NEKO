@@ -315,6 +315,11 @@ class SessionManager:
         # Raw image
         (path / "image.png").write_bytes(session.image)
 
+        # Thumbnail (best-effort — generate if missing)
+        src_thumb = self._session_dir(page_id) / "thumbnail.jpg"
+        if src_thumb.exists():
+            (path / "thumbnail.jpg").write_bytes(src_thumb.read_bytes())
+
         # Per-stage artifacts
         for stage, artifact in session.artifacts.items():
             filename, raw = _serialize_stage(stage, artifact)
@@ -375,6 +380,17 @@ class SessionManager:
             session.artifacts[stage] = artifact
 
         self._sessions[session.id] = session
+
+        # Restore (or regenerate) the thumbnail under the new session id.
+        dest_dir = self._session_dir(session.id)
+        dest_dir.mkdir(parents=True, exist_ok=True)
+        src_thumb = path / "thumbnail.jpg"
+        dest_thumb = dest_dir / "thumbnail.jpg"
+        if src_thumb.exists():
+            dest_thumb.write_bytes(src_thumb.read_bytes())
+        else:
+            # Legacy archive without a thumbnail — generate one on demand.
+            _write_thumbnail(image, dest_thumb)
         return session
 
     def hydrate(self) -> None:
