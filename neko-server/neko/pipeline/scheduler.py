@@ -361,6 +361,13 @@ class PipelineScheduler:
         token = set_recorder(recorder)
         stage_start = time.perf_counter()
 
+        # Standalone stage invocations are cancellable too. If run_all already
+        # registered itself as the current task, don't clobber it — the outer
+        # run_all is the cancellation target.
+        owns_current_task = self._current_run_task is None
+        if owns_current_task:
+            self._current_run_task = asyncio.current_task()
+
         try:
             wait_start = time.perf_counter()
             async with semaphore:
@@ -388,8 +395,24 @@ class PipelineScheduler:
             persist_start = time.perf_counter()
             await self._sessions.persist_stage(page_id, stage, result)
             persist_ms = (time.perf_counter() - persist_start) * 1000.0
+        except asyncio.CancelledError:
+            # Only emit the SSE for standalone stage cancels — run_all has its
+            # own handler that will emit one event for the whole run.
+            if owns_current_task and self._event_bus is not None:
+                await self._event_bus.publish(
+                    page_id,
+                    {
+                        "type": "run_cancelled",
+                        "page_id": page_id,
+                        "run_id": run_id,
+                        "executed": [],
+                    },
+                )
+            raise
         finally:
             reset_recorder(token)
+            if owns_current_task:
+                self._current_run_task = None
 
         stage_total_ms = (time.perf_counter() - stage_start) * 1000.0
 

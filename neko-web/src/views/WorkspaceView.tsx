@@ -219,11 +219,30 @@ export default function WorkspaceView() {
         usePipelineStore.getState().completeStage(stage);
       }
     } catch (err) {
+      // If runningStage is no longer ours (e.g. the run_cancelled SSE arrived
+      // first and cleared it), this fetch error is the natural fallout of
+      // cancellation — swallow it.
+      if (usePipelineStore.getState().runningStage !== stage) return;
       const msg = (err as Error).message;
       usePipelineStore.getState().setError(msg);
       toast(`${stage} failed: ${msg}`, "error");
     }
   }, [pageId, runningStage, toast]);
+
+  const cancelStage = useCallback(async () => {
+    if (!pageId || !runningStage) return;
+    try { await api.cancelRun(pageId); }
+    catch { /* idempotent; SSE will follow */ }
+    // Optimistic local clear in case the SSE is delayed. Safe to repeat — the
+    // run_cancelled handler does the same.
+    usePipelineStore.setState((s) => ({
+      ...s,
+      runningStage: null,
+      loadingModel: null,
+      stageProgress: null,
+      error: null,
+    }));
+  }, [pageId, runningStage]);
 
   return (
     <div className="bg-desk h-full flex flex-col font-sans text-ink">
@@ -232,7 +251,21 @@ export default function WorkspaceView() {
           { label: `Chapter`, italic: true, to: chapterId ? `/chapter/${chapterId}` : undefined },
           { label: `p. ${String(pageSortOrder + 1).padStart(3, "0")}`, muted: true },
         ]}
-        right={<PipelineStamps done={[...completed]} active={runningStage} onStageClick={runStage} />}
+        right={
+          <div className="flex items-center gap-3">
+            <PipelineStamps done={[...completed]} active={runningStage} onStageClick={runStage} />
+            {runningStage && (
+              <button
+                type="button"
+                onClick={cancelStage}
+                className="font-serif italic text-[12px] text-hanko-dk hover:text-hanko bg-transparent border border-hanko/40 hover:border-hanko rounded-[2px] px-2.5 py-1 cursor-pointer"
+                aria-label={`cancel ${runningStage}`}
+              >
+                ⌫ cancel {runningStage}
+              </button>
+            )}
+          </div>
+        }
       />
 
       <DisconnectBanner />
@@ -293,7 +326,7 @@ export default function WorkspaceView() {
               regions={[/* fed from SSE region tick events; see HANDOFF */]}
               gpu="1/1"
               memory="2.1G"
-              onCancel={() => api.cancelRun(pageId)}
+              onCancel={cancelStage}
             />
           )}
           {showDetectionPanel && (
