@@ -201,7 +201,6 @@ export default function WorkspaceView() {
               ocr={ocrData?.texts[selectedIdx!]}
               translation={translationData?.translations[selectedIdx!]}
               onPin={() => setRegionPinned(true)}
-              onReOcr={() => api.ocrRegion(pageId, selectedIdx!)}
               onDelete={() => persistRegions(regions.filter((_, i) => i !== selectedIdx))}
             />
           )}
@@ -225,8 +224,6 @@ export default function WorkspaceView() {
               onUpdate={(r) => persistRegions(regions.map((cur, i) => i === selectedIdx ? r : cur))}
               onUpdateTranslation={(t) => useEditorStore.getState().setTranslationOverride(selectedIdx!, t)}
               onUpdateOcr={(t) => useEditorStore.getState().setOcrOverride(selectedIdx!, t)}
-              onReOcr={() => api.ocrRegion(pageId, selectedIdx!)}
-              onReTranslate={() => api.translateRegion(pageId, selectedIdx!)}
               onDelete={() => persistRegions(regions.filter((_, i) => i !== selectedIdx))}
               onSave={() => toast("Region saved", "success")}
             />

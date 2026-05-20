@@ -15,11 +15,10 @@ interface Props {
   ocr?: RecognizedText;
   translation?: TranslatedText;
   onPin: () => void;
-  onReOcr: () => void;
   onDelete: () => void;
 }
 
-export default function StickyInspector({ region, regionIndex, ocr, translation, onPin, onReOcr, onDelete }: Props) {
+export default function StickyInspector({ region, regionIndex, ocr, translation, onPin, onDelete }: Props) {
   return (
     <div
       className="absolute right-6 bottom-7 w-[232px] px-4 py-3.5 shadow-sticky font-sans text-[11px]"
@@ -57,7 +56,6 @@ export default function StickyInspector({ region, regionIndex, ocr, translation,
 
       <div className="mt-2.5 pt-2.5 flex gap-1.5" style={{ borderTop: "1px dashed #7a5a2655" }}>
         <TinyBtn onClick={onPin} filled>edit</TinyBtn>
-        <TinyBtn onClick={onReOcr}>re-ocr</TinyBtn>
         <TinyBtn onClick={onDelete} danger>delete</TinyBtn>
       </div>
     </div>

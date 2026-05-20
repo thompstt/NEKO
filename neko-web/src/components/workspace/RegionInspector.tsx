@@ -40,15 +40,13 @@ interface Props {
   onUpdate: (region: TextRegion) => void;
   onUpdateTranslation: (text: string) => void;
   onUpdateOcr: (text: string) => void;
-  onReOcr: () => void;
-  onReTranslate: () => void;
   onDelete: () => void;
   onSave: () => void;
 }
 
 export default function RegionInspector(props: Props) {
   const { region, regionIndex, total, ocr, translation, alternates, completedStages,
-          onPrev, onNext, onClose, onUpdate, onUpdateTranslation, onReOcr, onDelete, onSave } = props;
+          onPrev, onNext, onClose, onUpdate, onUpdateTranslation, onDelete, onSave } = props;
   const [editingOcr, setEditingOcr] = useState(false);
 
   return (
@@ -104,7 +102,6 @@ export default function RegionInspector(props: Props) {
             </div>
           )}
           <div className="flex justify-end gap-2.5 mt-2">
-            <IconLink onClick={onReOcr}>↻ re-ocr</IconLink>
             <IconLink onClick={() => setEditingOcr(true)}>✎ edit</IconLink>
           </div>
         </Block>

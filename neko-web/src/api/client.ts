@@ -158,16 +158,6 @@ export const api = {
     return res.blob();
   },
 
-  /** POST /pages/{id}/ocr?region={idx} — re-OCR one region. Falls back to a no-op when the route is missing. */
-  ocrRegion: async (pageId: string, regionIndex: number): Promise<void> => {
-    await apiFetchRaw(`/pages/${pageId}/ocr?region=${regionIndex}`, { method: "POST" });
-  },
-
-  /** POST /pages/{id}/translate?region={idx} — re-translate one region. */
-  translateRegion: async (pageId: string, regionIndex: number): Promise<void> => {
-    await apiFetchRaw(`/pages/${pageId}/translate?region=${regionIndex}`, { method: "POST" });
-  },
-
   /** POST /pages/{id}/cancel — abort the in-flight scheduler invocation. */
   cancelRun: async (pageId: string): Promise<void> => {
     await apiFetchRaw(`/pages/${pageId}/cancel`, { method: "POST" });
