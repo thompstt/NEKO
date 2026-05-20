@@ -191,6 +191,11 @@ class SessionManager:
     def _session_dir(self, page_id: str) -> Path:
         return self._sessions_dir / page_id
 
+    def session_path(self, page_id: str) -> Path:
+        """Return the on-disk directory for a session (raises KeyError if unknown)."""
+        self.get(page_id)
+        return self._session_dir(page_id)
+
     def _write_manifest(self, session: PageSession, directory: Path) -> None:
         manifest = {
             "version": _MANIFEST_VERSION,

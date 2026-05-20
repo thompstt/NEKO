@@ -5,13 +5,13 @@ import io
 from pathlib import Path
 
 from fastapi import APIRouter, Depends, HTTPException, Request, UploadFile, File, status
-from fastapi.responses import JSONResponse, Response
+from fastapi.responses import FileResponse, JSONResponse, Response
 from PIL import Image
 
 from neko.api.dependencies import get_sessions
 from neko.core.enums import PipelineStage
 from neko.core.models import DetectionResult, TextRegion
-from neko.pipeline.session import SessionManager
+from neko.pipeline.session import SessionManager, _write_thumbnail
 
 pages_router = APIRouter(prefix="/pages", tags=["pages"])
 
@@ -103,6 +103,22 @@ async def get_image(page_id: str, sessions: SessionManager = Depends(get_session
     except KeyError:
         raise HTTPException(status_code=404, detail="Page not found")
     return Response(content=session.image, media_type="image/png")
+
+
+@pages_router.get("/{page_id}/thumbnail")
+async def get_thumbnail(page_id: str, sessions: SessionManager = Depends(get_sessions)):
+    """Return the 400px JPEG thumbnail for a page, generating on demand if missing."""
+    try:
+        session_dir = sessions.session_path(page_id)
+    except KeyError:
+        raise HTTPException(status_code=404, detail="Page not found")
+    thumb_path = session_dir / "thumbnail.jpg"
+    if not thumb_path.exists():
+        session = sessions.get(page_id)
+        _write_thumbnail(session.image, thumb_path)
+        if not thumb_path.exists():
+            raise HTTPException(status_code=500, detail="Thumbnail generation failed")
+    return FileResponse(thumb_path, media_type="image/jpeg")
 
 
 @pages_router.get("/{page_id}/artifacts/{stage}")
