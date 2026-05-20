@@ -186,6 +186,29 @@ export default function WorkspaceView() {
   const selectedRegion = selectedIdx != null ? regions[selectedIdx] : null;
   const anchorRect = useRegionScreenRect(selectedRegion, imageSize);
 
+  const runStage = useCallback(async (stage: PipelineStage) => {
+    if (!pageId) return;
+    if (runningStage) return;
+    const fn = {
+      detect: api.detect, ocr: api.ocr, translate: api.translate,
+      inpaint: api.inpaint, render: api.render,
+    }[stage];
+    usePipelineStore.getState().startStage(stage);
+    try {
+      const result = await fn(pageId);
+      if (result.loading) {
+        usePipelineStore.getState().setLoadingModel(result.model ?? null);
+        // The SSE model_loaded handler will resume the stage; nothing else to do.
+      } else {
+        usePipelineStore.getState().completeStage(stage);
+      }
+    } catch (err) {
+      const msg = (err as Error).message;
+      usePipelineStore.getState().setError(msg);
+      toast(`${stage} failed: ${msg}`, "error");
+    }
+  }, [pageId, runningStage, toast]);
+
   return (
     <div className="bg-desk h-full flex flex-col font-sans text-ink">
       <DeskHeader
@@ -193,7 +216,7 @@ export default function WorkspaceView() {
           { label: `Chapter`, italic: true, to: chapterId ? `/chapter/${chapterId}` : undefined },
           { label: `p. ${String(pageSortOrder + 1).padStart(3, "0")}`, muted: true },
         ]}
-        right={<PipelineStamps done={[...completed]} active={runningStage} />}
+        right={<PipelineStamps done={[...completed]} active={runningStage} onStageClick={runStage} />}
       />
 
       <DisconnectBanner />
