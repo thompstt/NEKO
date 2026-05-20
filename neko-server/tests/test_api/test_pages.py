@@ -257,3 +257,21 @@ async def test_detect_artifact_includes_font_hints(pages_client_with_state, samp
     assert region["font_hints"]["direction"] == "vertical"
     assert region["font_hints"]["font_size"] == 18.0
     assert region["font_hints"]["text_color"] == [0, 0, 0]
+
+
+async def test_get_image_returns_original_png(pages_client, sample_image_bytes):
+    resp = await pages_client.post(
+        "/pages",
+        files={"file": ("page.png", sample_image_bytes, "image/png")},
+    )
+    page_id = resp.json()["page_id"]
+
+    resp = await pages_client.get(f"/pages/{page_id}/image")
+    assert resp.status_code == 200
+    assert resp.headers["content-type"].startswith("image/png")
+    assert resp.content == sample_image_bytes
+
+
+async def test_get_image_404_for_unknown_page(pages_client):
+    resp = await pages_client.get("/pages/nonexistent/image")
+    assert resp.status_code == 404

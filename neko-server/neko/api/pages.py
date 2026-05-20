@@ -95,6 +95,16 @@ async def load_page(request: Request, sessions: SessionManager = Depends(get_ses
     return {"page_id": session.id, "created_at": session.created_at.isoformat()}
 
 
+@pages_router.get("/{page_id}/image")
+async def get_image(page_id: str, sessions: SessionManager = Depends(get_sessions)):
+    """Return the original uploaded image bytes for a page."""
+    try:
+        session = sessions.get(page_id)
+    except KeyError:
+        raise HTTPException(status_code=404, detail="Page not found")
+    return Response(content=session.image, media_type="image/png")
+
+
 @pages_router.get("/{page_id}/artifacts/{stage}")
 async def get_artifact(
     page_id: str,
