@@ -7,7 +7,7 @@
  * Export tab (TODO).
  */
 
-import { useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import HankoStamp from "../shared/HankoStamp";
 import SectionLabel from "../shared/SectionLabel";
 import InkButton from "../shared/InkButton";
@@ -35,12 +35,36 @@ interface Props {
 
 export default function ExportDialog({ open, chapterId, seriesName, chapterNumber, chapterTitle, pages, defaultDestination, onClose, onExport }: Props) {
   const [format, setFormat] = useState<ExportFormat>("cbz");
+  const [selected, setSelected] = useState<Set<string>>(() => new Set(pages.map((p) => p.pageId)));
   const { start, cancel, progress } = useChapterExport();
   const busy = progress !== null && progress.phase !== "complete";
 
+  // Reset the selection to "all" whenever the dialog opens or the page list changes.
+  useEffect(() => {
+    if (open) setSelected(new Set(pages.map((p) => p.pageId)));
+  }, [open, pages]);
+
+  const allSelected = selected.size === pages.length && pages.length > 0;
+  const selectedPages = useMemo(() => pages.filter((p) => selected.has(p.pageId)), [pages, selected]);
+
+  function togglePage(pageId: string) {
+    if (busy) return;
+    setSelected((prev) => {
+      const next = new Set(prev);
+      if (next.has(pageId)) next.delete(pageId); else next.add(pageId);
+      return next;
+    });
+  }
+
+  function toggleAll() {
+    if (busy) return;
+    setSelected(allSelected ? new Set() : new Set(pages.map((p) => p.pageId)));
+  }
+
   async function handleExport() {
+    if (selected.size === 0) return;
     onExport?.({ format, destination: defaultDestination });
-    const blob = await start(chapterId, format);
+    const blob = await start(chapterId, format, { pageIds: [...selected] });
     if (!blob) return;
     const url = URL.createObjectURL(blob);
     const ext = format === "cbz" ? "cbz" : format === "pdf" ? "pdf" : "zip";
@@ -56,8 +80,8 @@ export default function ExportDialog({ open, chapterId, seriesName, chapterNumbe
 
   if (!open) return null;
 
-  const totalRegions = pages.length * 13; // illustrative — replace with real count
-  const flagged = pages.filter((p) => p.flagged);
+  const totalRegions = selectedPages.length * 13; // illustrative — replace with real count
+  const flagged = selectedPages.filter((p) => p.flagged);
 
   return (
     <div className="fixed inset-0 z-50 flex items-center justify-center" style={{ background: "rgba(28,22,18,0.32)" }} onClick={onClose}>
@@ -105,7 +129,7 @@ export default function ExportDialog({ open, chapterId, seriesName, chapterNumbe
 
           <ManifestRow label="contents">
             <div className="font-serif text-[13px] text-ink-2 leading-[1.7]">
-              {pages.length} pages · ≈ {totalRegions} regions
+              {selected.size} of {pages.length} pages selected · ≈ {totalRegions} regions
               {flagged.length > 0 && (
                 <>
                   <br />
@@ -135,30 +159,54 @@ export default function ExportDialog({ open, chapterId, seriesName, chapterNumbe
           )}
 
           <div className="mt-5 pt-4.5" style={{ borderTop: "1px dashed rgba(138,122,102,0.33)" }}>
-            <SectionLabel className="block mb-2.5">pages included</SectionLabel>
+            <div className="flex items-baseline justify-between mb-2.5">
+              <SectionLabel>pages included</SectionLabel>
+              <button
+                type="button"
+                onClick={toggleAll}
+                disabled={busy || pages.length === 0}
+                className="bg-transparent border-0 text-ink-3 font-serif italic text-[12px] cursor-pointer hover:text-ink disabled:cursor-not-allowed disabled:opacity-50"
+              >
+                {allSelected ? "deselect all" : "select all"}
+              </button>
+            </div>
             <div className="flex gap-1 overflow-hidden">
-              {pages.map((p) => (
-                <div
-                  key={p.pageId}
-                  className={cn(
-                    "flex-1 aspect-[2/3] bg-paper-dk rounded-[1px] flex items-end justify-center pb-0.5 font-serif italic text-[8px] text-ink-3",
-                    p.flagged ? "border-[1.5px] border-stickynote" : "border border-ink-3/40",
-                  )}
-                >
-                  {p.number}
-                </div>
-              ))}
+              {pages.map((p) => {
+                const isSelected = selected.has(p.pageId);
+                return (
+                  <button
+                    key={p.pageId}
+                    type="button"
+                    onClick={() => togglePage(p.pageId)}
+                    disabled={busy}
+                    aria-pressed={isSelected}
+                    className={cn(
+                      "flex-1 aspect-[2/3] rounded-[1px] flex items-end justify-center pb-0.5 font-serif italic text-[8px] cursor-pointer transition-colors disabled:cursor-not-allowed",
+                      isSelected
+                        ? "bg-paper-dk text-ink-2"
+                        : "bg-transparent text-ink-3/60",
+                      p.flagged
+                        ? "border-[1.5px] border-stickynote"
+                        : isSelected
+                          ? "border border-ink-3/40"
+                          : "border border-dashed border-ink-3/30",
+                    )}
+                  >
+                    {p.number}
+                  </button>
+                );
+              })}
             </div>
           </div>
         </div>
 
         <div className="px-7 py-4 bg-cream border-t border-ink-3/20 flex justify-between items-center">
           <span className="font-serif italic text-[12px] text-ink-3">
-            Estimated size: 24.3 MB · ready in ~{pages.length * 0.4}s
+            Estimated size: 24.3 MB · ready in ~{selectedPages.length * 0.4}s
           </span>
           <div className="flex gap-2">
             <InkButton variant="ghost" onClick={onClose} disabled={busy}>cancel</InkButton>
-            <InkButton variant="hanko" onClick={handleExport} disabled={busy}>
+            <InkButton variant="hanko" onClick={handleExport} disabled={busy || selected.size === 0}>
               {busy ? "Exporting…" : "Export & seal"}
             </InkButton>
           </div>

@@ -13,8 +13,13 @@ export interface ExportProgress {
   phase: "fetching" | "encoding" | "packaging" | "complete";
 }
 
+export interface ExportOptions {
+  /** Limit export to these server page ids. Omit to include every page. */
+  pageIds?: string[];
+}
+
 interface Result {
-  start: (chapterId: string, format: ExportFormat) => Promise<Blob | null>;
+  start: (chapterId: string, format: ExportFormat, opts?: ExportOptions) => Promise<Blob | null>;
   cancel: () => void;
   progress: ExportProgress | null;
 }
@@ -92,9 +97,17 @@ export function useChapterExport(): Result {
   const [progress, setProgress] = useState<ExportProgress | null>(null);
   const cancelledRef = useRef(false);
 
-  const start = useCallback(async (chapterId: string, format: ExportFormat): Promise<Blob | null> => {
+  const start = useCallback(async (
+    chapterId: string,
+    format: ExportFormat,
+    opts?: ExportOptions,
+  ): Promise<Blob | null> => {
     cancelledRef.current = false;
-    const pages = await loadPagesForChapter(chapterId);
+    let pages = await loadPagesForChapter(chapterId);
+    if (opts?.pageIds) {
+      const allowed = new Set(opts.pageIds);
+      pages = pages.filter((p) => allowed.has(p.serverPageId));
+    }
     const total = pages.length;
     if (total === 0) {
       setProgress(null);
