@@ -150,3 +150,50 @@ class TestFontDetectorPreprocess:
         batch, _ = fd._preprocess(img, [region])
         assert batch.min() >= 0.0
         assert batch.max() <= 1.0
+
+
+class TestFontDetectorProgress:
+    @pytest.mark.asyncio
+    async def test_detect_fonts_emits_three_checkpoints(self, monkeypatch):
+        from unittest.mock import MagicMock
+        from PIL import Image
+
+        detector = FontDetector(downloads=None)
+
+        # Stub the session.run to return a (B, OUTPUT_DIM) row of zeros.
+        class FakeSession:
+            def run(self, outputs, feeds):
+                return [np.zeros((2, OUTPUT_DIM), dtype=np.float32)]
+            def get_inputs(self):
+                class _I:
+                    name = "input"
+                return [_I()]
+        detector._session = FakeSession()
+
+        # Build 2 stub regions.
+        regions = [
+            TextRegion(
+                bounding_box=(0, 0, 10, 10),
+                region_type=RegionType.BUBBLE,
+                block_type=BlockType.TEXT,
+                confidence=1.0,
+            ),
+            TextRegion(
+                bounding_box=(20, 20, 40, 40),
+                region_type=RegionType.BUBBLE,
+                block_type=BlockType.TEXT,
+                confidence=1.0,
+            ),
+        ]
+
+        # Patch Image.open so we don't decode real bytes.
+        monkeypatch.setattr(
+            "neko.providers.detection.font_detector.Image.open",
+            lambda *args, **kwargs: Image.new("RGB", (100, 100)),
+        )
+
+        cb = MagicMock()
+        await detector.detect_fonts(b"unused", regions, progress=cb)
+
+        fractions = [c[0][0] for c in cb.call_args_list]
+        assert fractions == [pytest.approx(0.30), pytest.approx(0.90), pytest.approx(1.0)], fractions

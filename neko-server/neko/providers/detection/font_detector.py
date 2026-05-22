@@ -11,7 +11,7 @@ from PIL import Image
 
 from neko.core.enums import PipelineStage, ResourceType
 from neko.core.models import TextRegion, FontHints
-from neko.providers.base import FontDetectorProvider
+from neko.providers.base import FontDetectorProvider, ProgressCallback
 from neko.runtime.download_manager import DownloadManager
 from neko.runtime.perf import phase
 
@@ -104,6 +104,7 @@ class FontDetector(FontDetectorProvider):
 
     HF_REPO = "ogkalu/yuzumarker-font-detection-onnx"
     HF_FILE = "font-detector.onnx"
+    HF_REPOS = [HF_REPO]
 
     def __init__(self, downloads: DownloadManager | None, onnx_providers: list[str] | None = None):
         self._downloads = downloads
@@ -126,7 +127,13 @@ class FontDetector(FontDetectorProvider):
     def is_loaded(self) -> bool:
         return self._session is not None
 
-    async def detect_fonts(self, image: bytes, regions: list[TextRegion]) -> list[FontHints]:
+    async def detect_fonts(
+        self,
+        image: bytes,
+        regions: list[TextRegion],
+        *,
+        progress: ProgressCallback | None = None,
+    ) -> list[FontHints]:
         if not regions:
             return []
 
@@ -134,12 +141,16 @@ class FontDetector(FontDetectorProvider):
             pil_img = Image.open(io.BytesIO(image)).convert("RGB")
             batch, crop_widths = self._preprocess(pil_img, regions)
             input_name = self._session.get_inputs()[0].name
+        if progress:
+            progress(0.30, "preprocess")
 
         async with phase("inference"):
             raw_output = await asyncio.to_thread(
                 self._session.run, None, {input_name: batch},
             )
             output = raw_output[0]  # (B, 6162)
+        if progress:
+            progress(0.90, "inference")
 
         async with phase("postprocess"):
             results: list[FontHints] = []
@@ -149,6 +160,8 @@ class FontDetector(FontDetectorProvider):
                 regression_raw = row[REGRESSION_OFFSET:]
                 hints = _decode_regression(regression_raw, crop_widths[i], direction_logits)
                 results.append(hints)
+        if progress:
+            progress(1.0, "postprocess")
 
         return results
 
