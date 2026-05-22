@@ -64,8 +64,33 @@ class StageProgressAggregator:
                 return
             self._fractions[provider_name] = max(0.0, min(1.0, fraction))
             self._last_message = message
-            asyncio.create_task(self._publish())
+            self._schedule_publish()
         return cb
+
+    def _schedule_publish(self) -> None:
+        now = time.monotonic()
+        terminal = self._aggregate() >= 1.0 - 1e-9
+        if terminal or now - self._last_emit_at >= THROTTLE_INTERVAL_S:
+            # Head publish (immediate) — also cancel any pending trailing publish.
+            if self._pending_task is not None and not self._pending_task.done():
+                self._pending_task.cancel()
+                self._pending_task = None
+            self._last_emit_at = now
+            asyncio.create_task(self._publish())
+        else:
+            # Schedule (or replace) the trailing publish.
+            if self._pending_task is not None and not self._pending_task.done():
+                self._pending_task.cancel()
+            delay = THROTTLE_INTERVAL_S - (now - self._last_emit_at)
+            self._pending_task = asyncio.create_task(self._trailing_publish(delay))
+
+    async def _trailing_publish(self, delay: float) -> None:
+        try:
+            await asyncio.sleep(delay)
+            self._last_emit_at = time.monotonic()
+            await self._publish()
+        except asyncio.CancelledError:
+            return
 
     def _aggregate(self) -> float:
         return max(0.0, min(1.0, sum(
