@@ -39,12 +39,21 @@ class StageProgressAggregator:
         run_id: str,
         weights: dict[str, float],
         event_bus: EventBus,
+        present_providers: set[str] | None = None,
     ) -> None:
         self._stage = stage
         self._page_id = page_id
         self._run_id = run_id
-        # Will be renormalized in a later task; for now, accept as-is.
-        self._weights = dict(weights)
+        # Restrict to providers that are actually present, then renormalize.
+        if present_providers is None:
+            present_providers = set(weights)
+        restricted = {p: w for p, w in weights.items() if p in present_providers}
+        total = sum(restricted.values())
+        if total <= 0:
+            # Edge case: no providers present at all — treat as a no-op publisher.
+            self._weights: dict[str, float] = {}
+        else:
+            self._weights = {p: w / total for p, w in restricted.items()}
         self._event_bus = event_bus
         self._fractions: dict[str, float] = {p: 0.0 for p in self._weights}
         self._last_message: str = ""

@@ -59,3 +59,31 @@ async def test_throttle_coalesces_bursts() -> None:
 
     # Head publish + at most one trailing publish in the 250 ms window.
     assert 1 <= len(events) <= 2, f"expected 1-2 events, got {len(events)}"
+
+
+@pytest.mark.asyncio
+async def test_renormalize_when_provider_absent() -> None:
+    """If a weight is declared but no callback is ever registered, the bar
+    should still reach 1.0 when the present subset all hit 1.0."""
+    bus = EventBus()
+    queue = bus.subscribe("stage_progress")
+
+    async with StageProgressAggregator(
+        stage=PipelineStage.DETECT,
+        page_id="p1",
+        run_id="r1",
+        weights={"a": 0.33, "b": 0.33, "c": 0.34},
+        present_providers={"a", "b"},  # c is absent
+        event_bus=bus,
+    ) as agg:
+        cb_a = agg.make_provider_callback("a")
+        cb_b = agg.make_provider_callback("b")
+        cb_a(1.0, "a-done")
+        cb_b(1.0, "b-done")
+        await asyncio.sleep(0.2)
+
+    events = []
+    while not queue.empty():
+        events.append(queue.get_nowait())
+
+    assert any(abs(e["progress"] - 1.0) < 1e-6 for e in events), events
