@@ -333,3 +333,31 @@ class TestCTDSegmenterTiledMode:
         await seg.segment(buf.getvalue())
 
         assert fake.calls == 1
+
+
+from unittest.mock import MagicMock
+
+
+def test_tiled_inference_emits_per_tile_progress(monkeypatch) -> None:
+    """Tiled path emits progress(i/N, ...) after each tile."""
+    from PIL import Image
+    segmenter = CTDSegmenter(downloads=None, tiled=True, tile_overlap=0)
+
+    # Stub the ONNX session so each tile run returns a zero-filled seg map.
+    class FakeSession:
+        def run(self, outputs, feeds):
+            return [np.zeros((1, 1, 1024, 1024), dtype=np.float32)]
+        def get_inputs(self):
+            class _I:
+                name = "input"
+            return [_I()]
+    segmenter._session = FakeSession()
+
+    pil_img = Image.new("RGB", (2048, 2048), color=(0, 0, 0))
+
+    cb = MagicMock()
+    segmenter._tiled_inference(pil_img, "input", progress=cb)
+
+    # 2048x2048 with INPUT_SIZE=1024 and overlap=0 yields 4 tiles.
+    fractions = [c[0][0] for c in cb.call_args_list]
+    assert fractions == [0.25, 0.5, 0.75, 1.0], fractions

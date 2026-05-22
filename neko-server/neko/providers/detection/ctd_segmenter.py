@@ -9,7 +9,7 @@ import numpy as np
 from PIL import Image
 
 from neko.core.enums import PipelineStage, ResourceType
-from neko.providers.base import SegmenterProvider
+from neko.providers.base import SegmenterProvider, ProgressCallback
 from neko.runtime.download_manager import DownloadManager
 from neko.runtime.perf import gpu_peak, phase
 
@@ -28,6 +28,7 @@ class CTDSegmenter(SegmenterProvider):
 
     HF_REPO = "mayocream/comic-text-detector-onnx"
     HF_FILE = "comic-text-detector.onnx"
+    HF_REPOS = [HF_REPO]
 
     def __init__(
         self,
@@ -68,7 +69,12 @@ class CTDSegmenter(SegmenterProvider):
     def is_loaded(self) -> bool:
         return self._session is not None
 
-    async def segment(self, image: bytes) -> np.ndarray:
+    async def segment(
+        self,
+        image: bytes,
+        *,
+        progress: ProgressCallback | None = None,
+    ) -> np.ndarray:
         async with phase("preprocess"):
             pil_img = Image.open(io.BytesIO(image)).convert("RGB")
             input_name = self._session.get_inputs()[0].name
@@ -79,7 +85,7 @@ class CTDSegmenter(SegmenterProvider):
                 # Offload to a worker thread so cancel POSTs and SSE traffic
                 # aren't starved while the loop iterates.
                 prob = await asyncio.to_thread(
-                    self._tiled_inference, pil_img, input_name,
+                    self._tiled_inference, pil_img, input_name, progress,
                 )
             async with phase("postprocess"):
                 return self._finalize_mask(prob)
@@ -95,11 +101,21 @@ class CTDSegmenter(SegmenterProvider):
             seg_output = (await asyncio.to_thread(
                 self._session.run, ["seg"], {input_name: input_tensor},
             ))[0]
+        if progress:
+            progress(0.5, "forward")
 
         async with phase("postprocess"):
-            return self._postprocess(seg_output, resized_h, resized_w, orig_h, orig_w)
+            result = self._postprocess(seg_output, resized_h, resized_w, orig_h, orig_w)
+        if progress:
+            progress(1.0, "fused")
+        return result
 
-    def _tiled_inference(self, pil_img: Image.Image, input_name: str) -> np.ndarray:
+    def _tiled_inference(
+        self,
+        pil_img: Image.Image,
+        input_name: str,
+        progress: ProgressCallback | None = None,
+    ) -> np.ndarray:
         """Run CTD on overlapping native-resolution 1024 tiles; max-pool fuse.
 
         Returns a page-sized uint8 probability map (0..255) ready for
@@ -110,6 +126,7 @@ class CTDSegmenter(SegmenterProvider):
 
         xs = _tile_positions(w, INPUT_SIZE, self._tile_overlap)
         ys = _tile_positions(h, INPUT_SIZE, self._tile_overlap)
+        n_tiles = len(xs) * len(ys)
 
         # Pad the page to (last_y + INPUT_SIZE) x (last_x + INPUT_SIZE) so
         # every tile is exactly INPUT_SIZE x INPUT_SIZE without bounds checks.
@@ -122,6 +139,7 @@ class CTDSegmenter(SegmenterProvider):
             padded = page
 
         prob = np.zeros((h, w), dtype=np.float32)
+        i = 0
         for y in ys:
             for x in xs:
                 tile = padded[y : y + INPUT_SIZE, x : x + INPUT_SIZE]
@@ -136,6 +154,9 @@ class CTDSegmenter(SegmenterProvider):
                 prob[y:ye, x:xe] = np.maximum(
                     prob[y:ye, x:xe], seg[: ye - y, : xe - x],
                 )
+                i += 1
+                if progress:
+                    progress(i / n_tiles, f"tile {i}/{n_tiles}")
 
         return (prob * 255).astype(np.uint8)
 
