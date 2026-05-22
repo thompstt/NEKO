@@ -414,11 +414,31 @@ class PipelineScheduler:
                     },
                 )
             raise
+        except Exception as exc:
+            if self._event_bus is not None:
+                await self._event_bus.publish(
+                    "stage_error",
+                    {
+                        "stage": stage.value,
+                        "page_id": page_id,
+                        "error": f"{type(exc).__name__}: {exc}",
+                    },
+                )
+            raise
         finally:
             if token is not None:
                 reset_recorder(token)
             if owns_current_task:
                 self._current_run_task = None
+
+        if self._event_bus is not None:
+            await self._event_bus.publish(
+                "stage_completed",
+                {
+                    "stage": stage.value,
+                    "page_id": page_id,
+                },
+            )
 
         stage_total_ms = (time.perf_counter() - stage_start) * 1000.0
 
