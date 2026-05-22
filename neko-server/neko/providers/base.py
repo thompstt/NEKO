@@ -16,6 +16,11 @@ class BaseProvider(ABC):
     stage: PipelineStage
     resource_type: ResourceType
     role: str = "primary"
+    # HuggingFace repo IDs this provider needs. The ModelRegistry resolves
+    # these to model IDs at /config/providers query time so the UI can drive
+    # download / load / delete actions. Empty for providers with no local
+    # model files (cloud APIs).
+    HF_REPOS: list[str] = []
 
     @abstractmethod
     async def load(self, progress_callback: ProgressCallback | None = None) -> None: ...
@@ -30,17 +35,33 @@ class BaseProvider(ABC):
 
 class DetectorProvider(BaseProvider):
     @abstractmethod
-    async def detect(self, image: bytes) -> DetectionResult: ...
+    async def detect(
+        self,
+        image: bytes,
+        *,
+        progress: ProgressCallback | None = None,
+    ) -> DetectionResult: ...
 
 
 class SegmenterProvider(BaseProvider):
     @abstractmethod
-    async def segment(self, image: bytes) -> np.ndarray: ...
+    async def segment(
+        self,
+        image: bytes,
+        *,
+        progress: ProgressCallback | None = None,
+    ) -> np.ndarray: ...
 
 
 class FontDetectorProvider(BaseProvider):
     @abstractmethod
-    async def detect_fonts(self, image: bytes, regions: list[TextRegion]) -> list[FontHints]: ...
+    async def detect_fonts(
+        self,
+        image: bytes,
+        regions: list[TextRegion],
+        *,
+        progress: ProgressCallback | None = None,
+    ) -> list[FontHints]: ...
 
 
 class OCRProvider(BaseProvider):
