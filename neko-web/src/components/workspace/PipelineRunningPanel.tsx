@@ -77,12 +77,16 @@ export default function PipelineRunningPanel({
           const running = s.id === runningStage;
           const state = done ? "done" : running ? "running" : "queued";
           const disabled = isRunning;
+          const matchesProgress = stageProgress?.stage === s.id;
+          const fraction = matchesProgress ? stageProgress!.fraction : 0;
+          const message = matchesProgress ? stageProgress!.message : null;
           return (
             <StageRow
               key={s.id}
               stage={s}
               state={state}
-              progress={running ? stageProgress?.fraction ?? 0 : 0}
+              progress={fraction}
+              message={message}
               disabled={disabled}
               onClick={() => onStageClick(s.id)}
             />
@@ -112,11 +116,12 @@ export default function PipelineRunningPanel({
 }
 
 function StageRow({
-  stage, state, progress, disabled, onClick,
+  stage, state, progress, message, disabled, onClick,
 }: {
   stage: typeof STAGE_DEFS[number];
   state: "queued" | "running" | "done";
   progress: number;
+  message: string | null;
   disabled: boolean;
   onClick: () => void;
 }) {
@@ -143,9 +148,16 @@ function StageRow({
       <div className="flex-1 min-w-0">
         <div className={`font-serif text-[13px] ${state === "queued" ? "text-ink-3" : "text-ink"}`}>{stage.label}</div>
         {state === "running" && (
-          <div className="mt-1.5 h-[3px] bg-rule-soft rounded-full relative overflow-hidden">
-            <span className="absolute inset-y-0 left-0 rounded-full" style={{ width: `${progress * 100}%`, background: stage.hex }} />
-          </div>
+          <>
+            <div className="mt-1.5 h-[3px] bg-rule-soft rounded-full relative overflow-hidden">
+              <span className="absolute inset-y-0 left-0 rounded-full" style={{ width: `${progress * 100}%`, background: stage.hex }} />
+            </div>
+            {message && (
+              <div className="mt-1 font-serif italic text-[11px] text-ink-3 truncate">
+                {message}
+              </div>
+            )}
+          </>
         )}
       </div>
       <span className="font-serif italic text-[11px] text-ink-3">
