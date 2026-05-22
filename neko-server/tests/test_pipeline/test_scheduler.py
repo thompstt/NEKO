@@ -887,3 +887,61 @@ async def test_detect_stage_publishes_stage_progress_events(
     assert fractions == sorted(fractions), f"progress should be monotone, got {fractions}"
     assert abs(progress_events[-1]["progress"] - 1.0) < 1e-6, f"final={progress_events[-1]['progress']}"
     assert len(completed_events) == 1
+
+
+@pytest.mark.asyncio
+async def test_detect_progress_reaches_one_even_when_aux_fails(
+    session_manager, registry, event_bus,
+    mock_detector, mock_segmenter, mock_font_detector,
+):
+    """If an aux raises, the scheduler calls aggregator.mark_provider_done
+    so the bar still reaches 1.0 instead of stalling at 0.67."""
+    # Primary emits 1.0 normally.
+    original_detect = mock_detector.detect
+    async def detect_with_progress(image, *, progress=None):
+        if progress:
+            progress(0.05, "preprocess")
+            progress(1.0, "postprocess")
+        return await original_detect(image)
+    mock_detector.detect = detect_with_progress
+
+    # Segmenter succeeds and emits 1.0.
+    original_segment = mock_segmenter.segment
+    async def segment_with_progress(image, *, progress=None):
+        if progress:
+            progress(1.0, "fused")
+        return await original_segment(image)
+    mock_segmenter.segment = segment_with_progress
+
+    # Font detector raises — scheduler should mark_provider_done.
+    async def font_raises(image, regions, *, progress=None):
+        raise RuntimeError("font detector exploded")
+    mock_font_detector.detect_fonts = font_raises
+
+    # Match aggregator's expected provider names:
+    mock_detector.name = "rtdetr-comic"
+    mock_segmenter.name = "ctd-segmenter"
+    mock_font_detector.name = "yuzumarker-font"
+
+    registry.register(mock_detector)
+    await registry.set_active(PipelineStage.DETECT, "rtdetr-comic")
+    registry.register(mock_segmenter)
+    registry.register(mock_font_detector)
+
+    sched = PipelineScheduler(registry, session_manager, event_bus=event_bus)
+    session = session_manager.create(make_image())
+    queue = event_bus.subscribe(None)
+
+    await sched.run_stage(session.id, PipelineStage.DETECT)
+    await asyncio.sleep(0.2)
+
+    events = []
+    while not queue.empty():
+        events.append(queue.get_nowait())
+
+    progress_events = [e for e in events if e["type"] == "stage_progress"]
+    assert progress_events, f"no stage_progress events emitted: {events}"
+    assert abs(progress_events[-1]["progress"] - 1.0) < 1e-6, \
+        f"bar should reach 1.0 even with aux failure, got {progress_events[-1]['progress']}"
+    # stage_completed still fires
+    assert any(e["type"] == "stage_completed" for e in events)
