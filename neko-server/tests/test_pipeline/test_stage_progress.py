@@ -114,3 +114,30 @@ async def test_message_transitions_from_primary_to_aux() -> None:
     msgs = [e["message"] for e in events]
     assert "detecting bubbles…" in msgs, msgs
     assert "segmenting & reading fonts…" in msgs, msgs
+
+
+@pytest.mark.asyncio
+async def test_mark_provider_done_forces_terminal() -> None:
+    """If an aux raises, scheduler calls mark_provider_done so the bar
+    still reaches 1.0 instead of stalling at 0.67."""
+    bus = EventBus()
+    queue = bus.subscribe("stage_progress")
+
+    async with StageProgressAggregator(
+        stage=PipelineStage.DETECT,
+        page_id="p1",
+        run_id="r1",
+        weights={"a": 0.5, "b": 0.5},
+        event_bus=bus,
+    ) as agg:
+        cb_a = agg.make_provider_callback("a")
+        cb_a(1.0, "a-done")
+        # b never reports; simulate aux failure
+        agg.mark_provider_done("b")
+        await asyncio.sleep(0.2)
+
+    events = []
+    while not queue.empty():
+        events.append(queue.get_nowait())
+
+    assert any(abs(e["progress"] - 1.0) < 1e-6 for e in events), events

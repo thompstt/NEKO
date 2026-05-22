@@ -76,6 +76,12 @@ class StageProgressAggregator:
             self._schedule_publish()
         return cb
 
+    def mark_provider_done(self, provider_name: str) -> None:
+        if provider_name not in self._fractions:
+            return
+        self._fractions[provider_name] = 1.0
+        self._schedule_publish()
+
     def _schedule_publish(self) -> None:
         now = time.monotonic()
         terminal = self._aggregate() >= 1.0 - 1e-9
