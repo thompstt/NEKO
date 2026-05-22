@@ -414,11 +414,7 @@ class PipelineScheduler:
                     token = set_recorder(recorder)
 
             if stage == PipelineStage.DETECT:
-                result = DetectionResult(
-                    regions=sort_for_reading(result.regions),
-                    mask=result.mask,
-                    metadata=result.metadata,
-                )
+                result = result.model_copy(update={"regions": sort_for_reading(result.regions)})
 
             persist_start = time.perf_counter()
             await self._sessions.persist_stage(page_id, stage, result)
