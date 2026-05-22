@@ -12,7 +12,7 @@ from PIL import Image
 
 from neko.core.enums import PipelineStage, ResourceType, RegionType, BlockType
 from neko.core.models import DetectionResult, TextRegion
-from neko.providers.base import DetectorProvider
+from neko.providers.base import DetectorProvider, ProgressCallback
 from neko.runtime.download_manager import DownloadManager
 from neko.runtime.perf import gpu_peak, phase
 
@@ -35,6 +35,7 @@ class RTDETRDetector(DetectorProvider):
 
     HF_REPO = "ogkalu/comic-text-and-bubble-detector"
     HF_FILE = "detector.onnx"
+    HF_REPOS = [HF_REPO]
 
     def __init__(
         self,
@@ -65,9 +66,16 @@ class RTDETRDetector(DetectorProvider):
     def is_loaded(self) -> bool:
         return self._session is not None
 
-    async def detect(self, image: bytes) -> DetectionResult:
+    async def detect(
+        self,
+        image: bytes,
+        *,
+        progress: ProgressCallback | None = None,
+    ) -> DetectionResult:
         async with phase("preprocess"):
             pil_img = Image.open(io.BytesIO(image)).convert("RGB")
+            if progress:
+                progress(0.05, "preprocess")
             orig_w, orig_h = pil_img.size
             input_tensor = self._preprocess(pil_img)
             orig_sizes = np.array([[orig_w, orig_h]], dtype=np.int64)
@@ -80,6 +88,8 @@ class RTDETRDetector(DetectorProvider):
                 None,
                 {"images": input_tensor, "orig_target_sizes": orig_sizes},
             )
+        if progress:
+            progress(0.40, "forward")
 
         async with phase("postprocess"):
             output_map = dict(zip(self._output_names, raw_outputs))
@@ -87,6 +97,8 @@ class RTDETRDetector(DetectorProvider):
             boxes = output_map.get("boxes", raw_outputs[1])[0].astype(np.float32)
             scores = output_map.get("scores", raw_outputs[2])[0].astype(np.float32)
             regions = self._postprocess(boxes, scores, labels, orig_w, orig_h)
+        if progress:
+            progress(1.0, "postprocess")
 
         return DetectionResult(
             regions=regions,

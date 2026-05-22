@@ -92,3 +92,37 @@ class TestRTDETRPostProcess:
 
         regions = detector._postprocess(boxes, scores, labels)
         assert len(regions) == 0
+
+
+from unittest.mock import MagicMock
+
+
+class TestRTDETRProgress:
+    @pytest.mark.asyncio
+    async def test_detect_emits_three_checkpoints(self, monkeypatch):
+        detector = RTDETRDetector(downloads=None)
+
+        # Stub the ONNX session (real session has two inputs: "images" and
+        # "orig_target_sizes" — we just need .run() to return the (labels,
+        # boxes, scores) triplet).
+        class FakeSession:
+            def run(self, outputs, feeds):
+                labels = np.zeros((1, 0), dtype=np.int64)
+                boxes = np.zeros((1, 0, 4), dtype=np.float32)
+                scores = np.zeros((1, 0), dtype=np.float32)
+                return [labels, boxes, scores]
+        detector._session = FakeSession()
+        detector._output_names = ["labels", "boxes", "scores"]
+
+        # Patch PIL Image.open so the bytes don't need to be a real PNG.
+        from PIL import Image
+        monkeypatch.setattr(
+            "neko.providers.detection.rtdetr_detector.Image.open",
+            lambda *a, **k: Image.new("RGB", (640, 640)),
+        )
+
+        cb = MagicMock()
+        await detector.detect(b"unused", progress=cb)
+
+        fractions = [c[0][0] for c in cb.call_args_list]
+        assert fractions == [pytest.approx(0.05), pytest.approx(0.40), pytest.approx(1.0)], fractions
