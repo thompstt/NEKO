@@ -87,3 +87,30 @@ async def test_renormalize_when_provider_absent() -> None:
         events.append(queue.get_nowait())
 
     assert any(abs(e["progress"] - 1.0) < 1e-6 for e in events), events
+
+
+@pytest.mark.asyncio
+async def test_message_transitions_from_primary_to_aux() -> None:
+    bus = EventBus()
+    queue = bus.subscribe("stage_progress")
+
+    async with StageProgressAggregator(
+        stage=PipelineStage.DETECT,
+        page_id="p1",
+        run_id="r1",
+        weights={"rtdetr-comic": 0.33, "ctd-segmenter": 0.33, "yuzumarker-font": 0.34},
+        event_bus=bus,
+    ) as agg:
+        cb_p = agg.make_provider_callback("rtdetr-comic")
+        cb_s = agg.make_provider_callback("ctd-segmenter")
+
+        cb_p(0.5, "ignored")  # primary in progress; aux still at 0
+        await asyncio.sleep(0.15)
+        cb_p(1.0, "ignored")  # primary done
+        cb_s(0.5, "ignored")  # aux in progress
+        await asyncio.sleep(0.15)
+
+    events = list(queue._queue)  # type: ignore[attr-defined]
+    msgs = [e["message"] for e in events]
+    assert "detecting bubbles…" in msgs, msgs
+    assert "segmenting & reading fonts…" in msgs, msgs

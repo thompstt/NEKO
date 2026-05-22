@@ -106,6 +106,18 @@ class StageProgressAggregator:
             self._weights[p] * self._fractions[p] for p in self._weights
         )))
 
+    def _compute_message(self) -> str:
+        primary_done = self._fractions.get("rtdetr-comic", 1.0) >= 1.0 - 1e-9
+        aux_active = any(
+            0 < self._fractions.get(p, 0.0) < 1.0
+            for p in ("ctd-segmenter", "yuzumarker-font")
+        )
+        if not primary_done:
+            return "detecting bubbles…"
+        if aux_active:
+            return "segmenting & reading fonts…"
+        return "segmenting & reading fonts…"  # tail end before terminal
+
     async def _publish(self) -> None:
         await self._event_bus.publish(
             "stage_progress",
@@ -114,6 +126,6 @@ class StageProgressAggregator:
                 "page_id": self._page_id,
                 "run_id": self._run_id,
                 "progress": self._aggregate(),
-                "message": self._last_message,
+                "message": self._compute_message(),
             },
         )
