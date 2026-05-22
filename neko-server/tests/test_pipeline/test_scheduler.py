@@ -5,7 +5,7 @@ import asyncio
 import numpy as np
 import pytest
 
-from neko.core.enums import PipelineStage, RegionType, BlockType
+from neko.core.enums import PipelineStage, RegionType, BlockType, ResourceType
 from neko.core.models import DetectionResult, FontHints, TextRegion
 from neko.pipeline.scheduler import (
     PipelineScheduler,
@@ -746,3 +746,72 @@ async def test_cancel_current_run_cancels_in_flight(
         await task
 
     assert sched._current_run_task is None
+
+
+# ---------------------------------------------------------------------------
+# Reading order: DETECT stage sorts regions before persist
+# ---------------------------------------------------------------------------
+
+
+@pytest.mark.asyncio
+async def test_detect_stage_applies_reading_order(tmp_path, event_bus):
+    """After DETECT, regions are in reading order, not the detector's emission order."""
+    from neko.providers.base import DetectorProvider
+
+    class ThreeBubbleDetector(DetectorProvider):
+        name = "three-bubble-detector"
+        stage = PipelineStage.DETECT
+        resource_type = ResourceType.CPU
+
+        def __init__(self):
+            self._loaded = False
+
+        async def load(self, progress_callback=None):
+            self._loaded = True
+
+        async def unload(self):
+            self._loaded = False
+
+        @property
+        def is_loaded(self):
+            return self._loaded
+
+        async def detect(self, image):
+            # Three bubbles in one horizontal band, emitted left-to-right
+            # (i.e., the WRONG order for manga RTL reading).
+            return DetectionResult(
+                regions=[
+                    TextRegion(bounding_box=(0, 100, 100, 200),
+                               region_type=RegionType.BUBBLE,
+                               block_type=BlockType.TEXT, confidence=0.9),
+                    TextRegion(bounding_box=(150, 100, 250, 200),
+                               region_type=RegionType.BUBBLE,
+                               block_type=BlockType.TEXT, confidence=0.9),
+                    TextRegion(bounding_box=(300, 100, 400, 200),
+                               region_type=RegionType.BUBBLE,
+                               block_type=BlockType.TEXT, confidence=0.9),
+                ],
+                mask=None,
+                metadata={},
+            )
+
+    registry = ProviderRegistry(event_bus)
+    detector = ThreeBubbleDetector()
+    registry.register(detector)
+    await registry.set_active(PipelineStage.DETECT, "three-bubble-detector")
+
+    sm = SessionManager(tmp_path)
+    sched = PipelineScheduler(registry, sm)
+
+    session = sm.create(make_image())
+    result = await sched.run_stage(session.id, PipelineStage.DETECT)
+
+    assert isinstance(result, DetectionResult)
+    x_centroids = [(r.bounding_box[0] + r.bounding_box[2]) / 2 for r in result.regions]
+    assert x_centroids == [350.0, 200.0, 50.0], \
+        "DETECT should reorder regions right-to-left within the band"
+
+    # Same ordering must be persisted to the session artifact.
+    persisted = sm.get(session.id).artifacts[PipelineStage.DETECT]
+    persisted_x = [(r.bounding_box[0] + r.bounding_box[2]) / 2 for r in persisted.regions]
+    assert persisted_x == [350.0, 200.0, 50.0]

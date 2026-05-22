@@ -12,6 +12,7 @@ import numpy as np
 from neko.core.enums import PipelineStage, ResourceType
 from neko.core.models import DetectionResult, FontHints, RecognizedText, TextRegion
 from neko.pipeline.session import SessionManager
+from neko.pipeline.reading_order import sort_for_reading
 from neko.providers.base import SegmenterProvider, FontDetectorProvider
 from neko.runtime.perf import (
     PhaseRecorder,
@@ -411,6 +412,13 @@ class PipelineScheduler:
                     )
                     aux_fan_out_ms = (time.perf_counter() - aux_start) * 1000.0
                     token = set_recorder(recorder)
+
+            if stage == PipelineStage.DETECT:
+                result = DetectionResult(
+                    regions=sort_for_reading(result.regions),
+                    mask=result.mask,
+                    metadata=result.metadata,
+                )
 
             persist_start = time.perf_counter()
             await self._sessions.persist_stage(page_id, stage, result)
