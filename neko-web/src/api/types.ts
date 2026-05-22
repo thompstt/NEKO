@@ -166,6 +166,8 @@ export interface ProviderInfo {
   loadProgress: number | null;
   description?: string;
   sizeBytes?: number;
+  /** ModelRegistry IDs this provider depends on. Empty for cloud APIs. */
+  modelIds: string[];
 }
 
 export interface ModelInfo {
@@ -200,7 +202,7 @@ export type ServerEvent =
   | { type: "model_loading"; stage: string; provider: string }
   | { type: "model_loaded"; stage: string; provider: string }
   | { type: "model_load_error"; stage: string; provider: string; error: string }
-  | { type: "stage_progress"; stage: string; progress: number; message: string }
+  | { type: "stage_progress"; stage: string; pageId: string; runId: string; progress: number; message: string }
   | { type: "stage_completed"; pageId: string; stage: string }
   | { type: "stage_error"; pageId: string; stage: string; error: string }
   | { type: "model_download_progress"; modelId: string; progress: number }
