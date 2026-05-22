@@ -55,7 +55,7 @@ class _PhasedDetector(DetectorProvider):
     def is_loaded(self) -> bool:
         return self._loaded
 
-    async def detect(self, image: bytes) -> DetectionResult:
+    async def detect(self, image: bytes, *, progress=None) -> DetectionResult:
         async with phase("preprocess"):
             await asyncio.sleep(0.002)
         async with phase("inference"), gpu_peak():

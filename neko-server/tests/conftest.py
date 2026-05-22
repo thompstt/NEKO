@@ -23,7 +23,7 @@ class MockDetector(DetectorProvider):
     @property
     def is_loaded(self) -> bool:
         return self._loaded
-    async def detect(self, image: bytes) -> DetectionResult:
+    async def detect(self, image: bytes, *, progress=None) -> DetectionResult:
         region = TextRegion(
             bounding_box=(10.0, 20.0, 100.0, 50.0),
             region_type=RegionType.BUBBLE,
@@ -120,7 +120,7 @@ class MockSegmenter(SegmenterProvider):
     @property
     def is_loaded(self) -> bool:
         return self._loaded
-    async def segment(self, image: bytes) -> np.ndarray:
+    async def segment(self, image: bytes, *, progress=None) -> np.ndarray:
         return np.zeros((100, 100), dtype=np.uint8)
 
 
@@ -138,7 +138,7 @@ class MockFontDetector(FontDetectorProvider):
     @property
     def is_loaded(self) -> bool:
         return self._loaded
-    async def detect_fonts(self, image: bytes, regions: list[TextRegion]) -> list[FontHints]:
+    async def detect_fonts(self, image: bytes, regions: list[TextRegion], *, progress=None) -> list[FontHints]:
         return [
             FontHints(
                 text_color=(0, 0, 0),

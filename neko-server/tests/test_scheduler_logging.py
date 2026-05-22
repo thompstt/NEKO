@@ -40,7 +40,7 @@ class _FakeProvider:
         self.name = "fake-detector"
         self.role = "primary"
 
-    async def detect(self, image):
+    async def detect(self, image, *, progress=None):
         return DetectionResult(regions=[], mask=None, metadata={})
 
 

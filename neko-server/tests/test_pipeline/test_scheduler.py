@@ -310,7 +310,7 @@ async def test_detect_auxiliary_failure_is_nonfatal(
     mock_detector, mock_segmenter,
 ):
     """If an auxiliary raises, detection still succeeds."""
-    async def failing_segment(image):
+    async def failing_segment(image, *, progress=None):
         raise RuntimeError("segmenter exploded")
 
     mock_segmenter.segment = failing_segment
@@ -391,7 +391,7 @@ async def test_detect_no_deadlock_when_primary_shares_resource_with_segmenter(
         @property
         def is_loaded(self):
             return self._loaded
-        async def detect(self, image):
+        async def detect(self, image, *, progress=None):
             return DetectionResult(regions=[TextRegion(
                 bounding_box=(0.0, 0.0, 10.0, 10.0),
                 region_type=RegionType.BUBBLE,
@@ -436,7 +436,7 @@ async def test_run_all_skips_completed_stages(
     original_detect = mock_detector.detect
     original_ocr = mock_ocr.recognize
 
-    async def counting_detect(image):
+    async def counting_detect(image, *, progress=None):
         nonlocal detect_calls
         detect_calls += 1
         return await original_detect(image)
@@ -557,7 +557,7 @@ async def test_detect_aux_segmenter_mask_is_cleaned_by_bbox(
         def is_loaded(self):
             return self._loaded
 
-        async def detect(self, image):
+        async def detect(self, image, *, progress=None):
             region = TextRegion(
                 bounding_box=(10.0, 10.0, 50.0, 50.0),
                 region_type=RegionType.CAPTION,
@@ -585,7 +585,7 @@ async def test_detect_aux_segmenter_mask_is_cleaned_by_bbox(
         def is_loaded(self):
             return self._loaded
 
-        async def segment(self, image):
+        async def segment(self, image, *, progress=None):
             return np.full((100, 100), 255, dtype=np.uint8)
 
     registry = ProviderRegistry(event_bus)
@@ -646,7 +646,7 @@ async def test_detect_aux_segmenter_mask_unchanged_when_cleanup_disabled(
         def is_loaded(self):
             return self._loaded
 
-        async def detect(self, image):
+        async def detect(self, image, *, progress=None):
             region = TextRegion(
                 bounding_box=(10.0, 10.0, 50.0, 50.0),
                 region_type=RegionType.CAPTION,
@@ -674,7 +674,7 @@ async def test_detect_aux_segmenter_mask_unchanged_when_cleanup_disabled(
         def is_loaded(self):
             return self._loaded
 
-        async def segment(self, image):
+        async def segment(self, image, *, progress=None):
             return np.full((100, 100), 255, dtype=np.uint8)
 
     registry = ProviderRegistry(event_bus)
@@ -776,7 +776,7 @@ async def test_detect_stage_applies_reading_order(tmp_path, event_bus):
         def is_loaded(self):
             return self._loaded
 
-        async def detect(self, image):
+        async def detect(self, image, *, progress=None):
             # Three bubbles in one horizontal band, emitted left-to-right
             # (i.e., the WRONG order for manga RTL reading).
             return DetectionResult(
@@ -815,3 +815,75 @@ async def test_detect_stage_applies_reading_order(tmp_path, event_bus):
     persisted = sm.get(session.id).artifacts[PipelineStage.DETECT]
     persisted_x = [(r.bounding_box[0] + r.bounding_box[2]) / 2 for r in persisted.regions]
     assert persisted_x == [350.0, 200.0, 50.0]
+
+
+# ---------------------------------------------------------------------------
+# StageProgressAggregator integration: detect stage publishes stage_progress
+# ---------------------------------------------------------------------------
+
+
+@pytest.mark.asyncio
+async def test_detect_stage_publishes_stage_progress_events(
+    session_manager, registry, event_bus,
+    mock_detector, mock_segmenter, mock_font_detector,
+):
+    """Stub providers emit a few progress values; scheduler.run_stage(DETECT)
+    surfaces at least 2 stage_progress events ending at progress=1.0 and a
+    terminal stage_completed."""
+    # Make the mocks emit progress on call.
+    original_detect = mock_detector.detect
+    async def detect_with_progress(image, *, progress=None):
+        if progress:
+            progress(0.05, "preprocess")
+            progress(0.40, "forward")
+            progress(1.0, "postprocess")
+        return await original_detect(image)
+    mock_detector.detect = detect_with_progress
+
+    original_segment = mock_segmenter.segment
+    async def segment_with_progress(image, *, progress=None):
+        if progress:
+            progress(0.5, "tile-1")
+            progress(1.0, "tile-2")
+        return await original_segment(image)
+    mock_segmenter.segment = segment_with_progress
+
+    original_fonts = mock_font_detector.detect_fonts
+    async def detect_fonts_with_progress(image, regions, *, progress=None):
+        if progress:
+            progress(0.3, "preprocess")
+            progress(0.9, "inference")
+            progress(1.0, "postprocess")
+        return await original_fonts(image, regions)
+    mock_font_detector.detect_fonts = detect_fonts_with_progress
+
+    # Match aggregator's expected provider names:
+    mock_detector.name = "rtdetr-comic"
+    mock_segmenter.name = "ctd-segmenter"
+    mock_font_detector.name = "yuzumarker-font"
+
+    registry.register(mock_detector)
+    await registry.set_active(PipelineStage.DETECT, "rtdetr-comic")
+    registry.register(mock_segmenter)
+    registry.register(mock_font_detector)
+
+    sched = PipelineScheduler(registry, session_manager, event_bus=event_bus)
+    session = session_manager.create(make_image())
+
+    queue = event_bus.subscribe(None)  # subscribe to all events
+
+    await sched.run_stage(session.id, PipelineStage.DETECT)
+    await asyncio.sleep(0.2)  # let trailing publish drain
+
+    events = []
+    while not queue.empty():
+        events.append(queue.get_nowait())
+
+    progress_events = [e for e in events if e["type"] == "stage_progress"]
+    completed_events = [e for e in events if e["type"] == "stage_completed"]
+
+    assert len(progress_events) >= 2, f"expected >=2 progress events, got {len(progress_events)}: {progress_events}"
+    fractions = [e["progress"] for e in progress_events]
+    assert fractions == sorted(fractions), f"progress should be monotone, got {fractions}"
+    assert abs(progress_events[-1]["progress"] - 1.0) < 1e-6, f"final={progress_events[-1]['progress']}"
+    assert len(completed_events) == 1

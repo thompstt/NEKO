@@ -5,6 +5,7 @@ import asyncio
 import logging
 import time
 from collections.abc import Sequence
+from contextlib import AsyncExitStack
 from typing import Any, Callable
 
 import numpy as np
@@ -13,7 +14,8 @@ from neko.core.enums import PipelineStage, ResourceType
 from neko.core.models import DetectionResult, FontHints, RecognizedText, TextRegion
 from neko.pipeline.session import SessionManager
 from neko.pipeline.reading_order import sort_for_reading
-from neko.providers.base import SegmenterProvider, FontDetectorProvider
+from neko.providers.base import ProgressCallback, SegmenterProvider, FontDetectorProvider
+from neko.pipeline.stage_progress import DETECT_WEIGHTS, StageProgressAggregator
 from neko.runtime.perf import (
     PhaseRecorder,
     new_run_id,
@@ -159,10 +161,11 @@ class PipelineScheduler:
 
     async def _run_auxiliary_segment(
         self, provider: SegmenterProvider, image: bytes, page_id: str,
+        *, progress: ProgressCallback | None = None,
     ) -> np.ndarray:
         await self._load_if_needed(provider)
         return await self._run_auxiliary(
-            provider, page_id, lambda: provider.segment(image),
+            provider, page_id, lambda: provider.segment(image, progress=progress),
         )
 
     async def _run_auxiliary_font(
@@ -171,10 +174,11 @@ class PipelineScheduler:
         image: bytes,
         regions: list[TextRegion],
         page_id: str,
+        *, progress: ProgressCallback | None = None,
     ) -> list[FontHints]:
         await self._load_if_needed(provider)
         return await self._run_auxiliary(
-            provider, page_id, lambda: provider.detect_fonts(image, regions),
+            provider, page_id, lambda: provider.detect_fonts(image, regions, progress=progress),
         )
 
     async def _run_auxiliary(self, provider, page_id: str, call):
@@ -218,7 +222,12 @@ class PipelineScheduler:
         )
         return result
 
-    async def _dispatch(self, stage: PipelineStage, session) -> Any:
+    async def _dispatch(
+        self,
+        stage: PipelineStage,
+        session,
+        detect_progress: ProgressCallback | None = None,
+    ) -> Any:
         """Call the already-loaded primary provider method for *stage*.
 
         Auxiliary dispatch (for DETECT) is handled separately in ``run_stage`` so the
@@ -231,7 +240,7 @@ class PipelineScheduler:
             raise RuntimeError(f"Provider for stage '{stage.value}' is not loaded")
 
         if stage == PipelineStage.DETECT:
-            return await provider.detect(session.image)
+            return await provider.detect(session.image, progress=detect_progress)
 
         if stage == PipelineStage.OCR:
             detection: DetectionResult = session.artifacts[PipelineStage.DETECT]
@@ -298,6 +307,7 @@ class PipelineScheduler:
         image: bytes,
         auxiliaries: list,
         page_id: str,
+        aggregator: "StageProgressAggregator | None" = None,
     ) -> DetectionResult:
         segmenter = None
         font_detector = None
@@ -308,14 +318,19 @@ class PipelineScheduler:
                 font_detector = aux
 
         tasks: list[asyncio.Task] = []
+        task_providers: list = []
         if segmenter:
+            seg_cb = aggregator.make_provider_callback(segmenter.name) if aggregator else None
             tasks.append(asyncio.create_task(
-                self._run_auxiliary_segment(segmenter, image, page_id)
+                self._run_auxiliary_segment(segmenter, image, page_id, progress=seg_cb)
             ))
+            task_providers.append(segmenter)
         if font_detector:
+            font_cb = aggregator.make_provider_callback(font_detector.name) if aggregator else None
             tasks.append(asyncio.create_task(
-                self._run_auxiliary_font(font_detector, image, result.regions, page_id)
+                self._run_auxiliary_font(font_detector, image, result.regions, page_id, progress=font_cb)
             ))
+            task_providers.append(font_detector)
 
         if not tasks:
             return result
@@ -325,9 +340,11 @@ class PipelineScheduler:
         mask = result.mask
         enriched_regions = list(result.regions)
 
-        for aux_result in aux_results:
+        for aux_result, aux in zip(aux_results, task_providers):
             if isinstance(aux_result, Exception):
                 log.warning("Auxiliary provider failed: %s", aux_result)
+                if aggregator is not None:
+                    aggregator.mark_provider_done(aux.name)
                 continue
             if isinstance(aux_result, np.ndarray):
                 mask = aux_result
@@ -385,71 +402,95 @@ class PipelineScheduler:
         if owns_current_task:
             self._current_run_task = asyncio.current_task()
 
-        try:
-            wait_start = time.perf_counter()
-            async with semaphore:
-                sema_wait_ms = (time.perf_counter() - wait_start) * 1000.0
-                hold_start = time.perf_counter()
-                result = await self._dispatch(stage, session)
-                sema_hold_ms = (time.perf_counter() - hold_start) * 1000.0
+        # Build the stage_progress aggregator (DETECT only, when event_bus is wired).
+        detect_agg: StageProgressAggregator | None = None
+        if stage == PipelineStage.DETECT and self._event_bus is not None:
+            present = {provider.name}
+            for aux in self._registry.get_auxiliaries(PipelineStage.DETECT):
+                present.add(aux.name)
+            detect_agg = StageProgressAggregator(
+                stage=stage,
+                page_id=page_id,
+                run_id=run_id,
+                weights=DETECT_WEIGHTS,
+                event_bus=self._event_bus,
+                present_providers=present,
+            )
+        detect_primary_cb = (
+            detect_agg.make_provider_callback(provider.name) if detect_agg else None
+        )
 
-            # Auxiliary fan-out runs OUTSIDE the primary semaphore so providers sharing
-            # the same resource type (e.g., GPU primary + GPU segmenter) don't deadlock.
-            aux_fan_out_ms = 0.0
-            if stage == PipelineStage.DETECT:
-                auxiliaries = self._registry.get_auxiliaries(PipelineStage.DETECT)
-                if auxiliaries:
-                    # Auxiliary calls install their own recorder; clear ours during
-                    # the fan-out so the primary's phases aren't polluted. The token
-                    # is consumed here — set it to None so cleanup below skips its
-                    # reset if cancellation interrupts the fan-out before we
-                    # reinstall the recorder.
-                    reset_recorder(token)
-                    token = None
-                    aux_start = time.perf_counter()
-                    result = await self._run_detect_auxiliaries(
-                        result, session.image, auxiliaries, page_id,
+        async with AsyncExitStack() as agg_stack:
+            if detect_agg is not None:
+                await agg_stack.enter_async_context(detect_agg)
+            try:
+                wait_start = time.perf_counter()
+                async with semaphore:
+                    sema_wait_ms = (time.perf_counter() - wait_start) * 1000.0
+                    hold_start = time.perf_counter()
+                    result = await self._dispatch(
+                        stage, session, detect_progress=detect_primary_cb,
                     )
-                    aux_fan_out_ms = (time.perf_counter() - aux_start) * 1000.0
-                    token = set_recorder(recorder)
+                    sema_hold_ms = (time.perf_counter() - hold_start) * 1000.0
 
-            if stage == PipelineStage.DETECT:
-                result = result.model_copy(update={"regions": sort_for_reading(result.regions)})
+                # Auxiliary fan-out runs OUTSIDE the primary semaphore so providers sharing
+                # the same resource type (e.g., GPU primary + GPU segmenter) don't deadlock.
+                aux_fan_out_ms = 0.0
+                if stage == PipelineStage.DETECT:
+                    auxiliaries = self._registry.get_auxiliaries(PipelineStage.DETECT)
+                    if auxiliaries:
+                        # Auxiliary calls install their own recorder; clear ours during
+                        # the fan-out so the primary's phases aren't polluted. The token
+                        # is consumed here — set it to None so cleanup below skips its
+                        # reset if cancellation interrupts the fan-out before we
+                        # reinstall the recorder.
+                        reset_recorder(token)
+                        token = None
+                        aux_start = time.perf_counter()
+                        result = await self._run_detect_auxiliaries(
+                            result, session.image, auxiliaries, page_id,
+                            aggregator=detect_agg,
+                        )
+                        aux_fan_out_ms = (time.perf_counter() - aux_start) * 1000.0
+                        token = set_recorder(recorder)
 
-            persist_start = time.perf_counter()
-            await self._sessions.persist_stage(page_id, stage, result)
-            persist_ms = (time.perf_counter() - persist_start) * 1000.0
-        except asyncio.CancelledError:
-            # Only emit the SSE for standalone stage cancels — run_all has its
-            # own handler that will emit one event for the whole run. Publish on
-            # the "run_cancelled" channel so EventBus tags type=run_cancelled
-            # (the bus overwrites event["type"] with the channel name).
-            if owns_current_task and self._event_bus is not None:
-                await self._event_bus.publish(
-                    "run_cancelled",
-                    {
-                        "page_id": page_id,
-                        "run_id": run_id,
-                        "executed": [],
-                    },
-                )
-            raise
-        except Exception as exc:
-            if self._event_bus is not None:
-                await self._event_bus.publish(
-                    "stage_error",
-                    {
-                        "stage": stage.value,
-                        "page_id": page_id,
-                        "error": f"{type(exc).__name__}: {exc}",
-                    },
-                )
-            raise
-        finally:
-            if token is not None:
-                reset_recorder(token)
-            if owns_current_task:
-                self._current_run_task = None
+                if stage == PipelineStage.DETECT:
+                    result = result.model_copy(update={"regions": sort_for_reading(result.regions)})
+
+                persist_start = time.perf_counter()
+                await self._sessions.persist_stage(page_id, stage, result)
+                persist_ms = (time.perf_counter() - persist_start) * 1000.0
+            except asyncio.CancelledError:
+                # Only emit the SSE for standalone stage cancels — run_all has its
+                # own handler that will emit one event for the whole run. Publish on
+                # the "run_cancelled" channel so EventBus tags type=run_cancelled
+                # (the bus overwrites event["type"] with the channel name).
+                if owns_current_task and self._event_bus is not None:
+                    await self._event_bus.publish(
+                        "run_cancelled",
+                        {
+                            "page_id": page_id,
+                            "run_id": run_id,
+                            "executed": [],
+                        },
+                    )
+                raise
+            except Exception as exc:
+                if self._event_bus is not None:
+                    await self._event_bus.publish(
+                        "stage_error",
+                        {
+                            "stage": stage.value,
+                            "page_id": page_id,
+                            "error": f"{type(exc).__name__}: {exc}",
+                        },
+                    )
+                raise
+            finally:
+                if token is not None:
+                    reset_recorder(token)
+                if owns_current_task:
+                    self._current_run_task = None
 
         if self._event_bus is not None:
             await self._event_bus.publish(
