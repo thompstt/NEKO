@@ -163,6 +163,17 @@ export default function WorkspaceView() {
       if (event.type === "stage_completed" && "pageId" in event && event.pageId === pageId) {
         usePipelineStore.getState().completeStage(event.stage as PipelineStage);
       }
+      if (event.type === "stage_progress" && "pageId" in event && event.pageId === pageId) {
+        const s = usePipelineStore.getState();
+        // Drop stale events: if no stage is running, or a different stage now
+        // is, the event is from a prior invocation.
+        if (s.runningStage !== event.stage) return;
+        s.setStageProgress({
+          stage: event.stage as PipelineStage,
+          fraction: event.progress,
+          message: event.message,
+        });
+      }
       if (event.type === "run_cancelled" && "pageId" in event && event.pageId === pageId) {
         usePipelineStore.setState((s) => ({
           ...s,
