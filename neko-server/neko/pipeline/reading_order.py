@@ -11,6 +11,7 @@ from __future__ import annotations
 
 from statistics import median
 
+from neko.core.enums import RegionType
 from neko.core.models import TextRegion
 
 
@@ -21,7 +22,16 @@ def sort_for_reading(regions: list[TextRegion]) -> list[TextRegion]:
     """
     if len(regions) <= 1:
         return list(regions)
-    return _sort_tier_rtl(regions)
+
+    captions: list[TextRegion] = []
+    others: list[TextRegion] = []
+    for r in regions:
+        if r.region_type is RegionType.CAPTION:
+            captions.append(r)
+        else:
+            others.append(r)
+
+    return _sort_tier_rtl(captions) + _sort_tier_rtl(others)
 
 
 def _sort_tier_rtl(tier: list[TextRegion]) -> list[TextRegion]:

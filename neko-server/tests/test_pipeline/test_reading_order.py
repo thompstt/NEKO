@@ -2,7 +2,7 @@
 from __future__ import annotations
 
 from neko.core.enums import BlockType, RegionType
-from neko.core.models import TextRegion
+from neko.core.models import FontHints, TextRegion
 from neko.pipeline.reading_order import sort_for_reading
 
 
@@ -77,3 +77,62 @@ def test_mixed_heights_same_row():
     short_right = _region(400, 100, 500, 200)  # y-centroid 150
     out = sort_for_reading([tall, short_left, short_right])
     assert out == [short_right, short_left, tall]
+
+
+def test_captions_sort_before_bubbles():
+    """A caption near page bottom still comes before a bubble near page top."""
+    bubble_top = _region(100, 0, 200, 100, region_type=RegionType.BUBBLE)
+    caption_bottom = _region(100, 500, 200, 600, region_type=RegionType.CAPTION)
+    out = sort_for_reading([bubble_top, caption_bottom])
+    assert out == [caption_bottom, bubble_top]
+
+
+def test_sfx_groups_with_bubbles():
+    """SFX and bubbles share tier 2 and interleave by position."""
+    bubble = _region(300, 100, 400, 200, region_type=RegionType.BUBBLE)
+    sfx = _region(50, 100, 150, 200, region_type=RegionType.SFX)
+    out = sort_for_reading([sfx, bubble])
+    # Same band; bubble (x-centroid 350) is right of sfx (x-centroid 100).
+    assert out == [bubble, sfx]
+
+
+def test_deterministic():
+    """Same input twice produces the same output, even when centroids tie."""
+    regions = [
+        _region(0, 0, 100, 100),
+        _region(100, 0, 200, 100),   # ties on y-centroid with region 0
+        _region(200, 0, 300, 100),   # ties on y-centroid with region 0
+        _region(0, 200, 100, 300),
+    ]
+    first = sort_for_reading(regions)
+    second = sort_for_reading(regions)
+    assert first == second
+
+
+def test_preserves_attributes():
+    """confidence, font_hints, routing survive the sort."""
+    hints = FontHints(
+        text_color=(0, 0, 0),
+        stroke_color=(255, 255, 255),
+        stroke_width=2.0,
+        font_size=16.0,
+        line_spacing=1.2,
+        direction="vertical",
+        angle=0.0,
+    )
+    decorated = TextRegion(
+        bounding_box=(100, 100, 200, 200),
+        region_type=RegionType.BUBBLE,
+        block_type=BlockType.TEXT,
+        confidence=0.42,
+        font_hints=hints,
+        routing={"ocr": True, "translate": False},
+    )
+    plain = _region(300, 100, 400, 200)
+    out = sort_for_reading([decorated, plain])
+    # Same band, RTL — plain (x-centroid 350) before decorated (x-centroid 150).
+    assert out == [plain, decorated]
+    # And the decorated region's attributes are untouched.
+    found = next(r for r in out if r.confidence == 0.42)
+    assert found.font_hints == hints
+    assert found.routing == {"ocr": True, "translate": False}
