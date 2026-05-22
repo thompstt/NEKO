@@ -1,0 +1,85 @@
+"""StageProgressAggregator — weighted, throttled stage_progress publisher.
+
+Used by the scheduler to combine per-provider progress fractions into a single
+0..1 stage progress value and publish ``stage_progress`` events on the bus.
+"""
+from __future__ import annotations
+
+import asyncio
+import time
+from typing import Callable
+
+from neko.core.enums import PipelineStage
+from neko.runtime.event_bus import EventBus
+
+
+ProviderCallback = Callable[[float, str], None]
+
+THROTTLE_INTERVAL_S: float = 0.1
+
+DETECT_WEIGHTS: dict[str, float] = {
+    "rtdetr-comic": 0.33,
+    "ctd-segmenter": 0.33,
+    "yuzumarker-font": 0.34,
+}
+
+
+class StageProgressAggregator:
+    """Aggregate per-provider progress for a single stage invocation.
+
+    Use as an ``async with`` context manager so the trailing throttled publish
+    task is cancelled cleanly on exit.
+    """
+
+    def __init__(
+        self,
+        *,
+        stage: PipelineStage,
+        page_id: str,
+        run_id: str,
+        weights: dict[str, float],
+        event_bus: EventBus,
+    ) -> None:
+        self._stage = stage
+        self._page_id = page_id
+        self._run_id = run_id
+        # Will be renormalized in a later task; for now, accept as-is.
+        self._weights = dict(weights)
+        self._event_bus = event_bus
+        self._fractions: dict[str, float] = {p: 0.0 for p in self._weights}
+        self._last_message: str = ""
+        self._last_emit_at: float = 0.0
+        self._pending_task: asyncio.Task | None = None
+
+    async def __aenter__(self) -> "StageProgressAggregator":
+        return self
+
+    async def __aexit__(self, exc_type, exc, tb) -> None:
+        if self._pending_task is not None and not self._pending_task.done():
+            self._pending_task.cancel()
+
+    def make_provider_callback(self, provider_name: str) -> ProviderCallback:
+        def cb(fraction: float, message: str) -> None:
+            if provider_name not in self._fractions:
+                return
+            self._fractions[provider_name] = max(0.0, min(1.0, fraction))
+            self._last_message = message
+            asyncio.create_task(self._publish())
+        return cb
+
+    def _aggregate(self) -> float:
+        return max(0.0, min(1.0, sum(
+            self._weights[p] * self._fractions[p] for p in self._weights
+        )))
+
+    async def _publish(self) -> None:
+        await self._event_bus.publish(
+            "stage_progress",
+            {
+                "stage": self._stage.value,
+                "page_id": self._page_id,
+                "run_id": self._run_id,
+                "progress": self._aggregate(),
+                "message": self._last_message,
+            },
+        )
