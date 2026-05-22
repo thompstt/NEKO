@@ -113,6 +113,22 @@ class PipelineScheduler:
         self._current_run_id: str | None = None
         self._current_run_task: asyncio.Task[None] | None = None
 
+    def set_region_types(self, stage: PipelineStage, types: list[str]) -> None:
+        """Live-update the default region-type allow-list for a routing stage.
+
+        Mutates the scheduler's in-process state so subsequent runs route
+        regions according to the new defaults. Per-region overrides on a
+        canvas region still win at runtime.
+        """
+        if stage == PipelineStage.OCR:
+            self._ocr_region_types = list(types)
+        elif stage == PipelineStage.TRANSLATE:
+            self._translate_region_types = list(types)
+        elif stage == PipelineStage.INPAINT:
+            self._inpaint_region_types = list(types)
+        else:
+            raise ValueError(f"Stage '{stage}' has no region-type defaults")
+
     def _default_types_for(self, stage: PipelineStage) -> list[str]:
         return {
             PipelineStage.OCR: self._ocr_region_types,
