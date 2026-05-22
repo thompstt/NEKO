@@ -75,7 +75,7 @@ export default function PipelineRunningPanel({
         {STAGE_DEFS.map((s) => {
           const done = completedStages.includes(s.id);
           const running = s.id === runningStage;
-          const state = done ? "done" : running ? "running" : "queued";
+          const state = running ? "running" : done ? "done" : "queued";
           const disabled = isRunning;
           const matchesProgress = stageProgress?.stage === s.id;
           const fraction = matchesProgress ? stageProgress!.fraction : 0;
