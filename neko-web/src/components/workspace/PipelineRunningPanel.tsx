@@ -12,6 +12,7 @@
 
 import { STAGE_DEFS } from "../../util/stageDef";
 import type { PipelineStage } from "../../api/types";
+import type { StageProgress } from "../../stores/pipelineStore";
 import SectionLabel from "../shared/SectionLabel";
 import InkButton from "../shared/InkButton";
 
@@ -19,8 +20,8 @@ interface Props {
   completedStages: PipelineStage[];
   runningStage: PipelineStage | null;
   loadingModel: string | null;
-  /** running-stage progress 0..1 (from `event_bus`); null if not yet known. */
-  stageProgress: number | null;
+  /** running-stage progress (from `event_bus`); null if not yet known. */
+  stageProgress: StageProgress | null;
   /** Per-region tick rows from the event stream. */
   regions: Array<{
     n: number;
@@ -81,7 +82,7 @@ export default function PipelineRunningPanel({
               key={s.id}
               stage={s}
               state={state}
-              progress={running ? stageProgress ?? 0 : 0}
+              progress={running ? stageProgress?.fraction ?? 0 : 0}
               disabled={disabled}
               onClick={() => onStageClick(s.id)}
             />

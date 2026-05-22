@@ -49,3 +49,33 @@ describe("pipelineStore", () => {
     expect(usePipelineStore.getState().runningStage).toBeNull();
   });
 });
+
+describe("pipelineStore stageProgress", () => {
+  beforeEach(() => {
+    usePipelineStore.setState(usePipelineStore.getInitialState());
+  });
+
+  it("setStageProgress stores the {stage, fraction, message} object", () => {
+    usePipelineStore.getState().setStageProgress({
+      stage: "detect",
+      fraction: 0.42,
+      message: "detecting bubbles…",
+    });
+    expect(usePipelineStore.getState().stageProgress).toEqual({
+      stage: "detect",
+      fraction: 0.42,
+      message: "detecting bubbles…",
+    });
+  });
+
+  it("completeStage clears stageProgress when stages match", () => {
+    usePipelineStore.getState().startStage("detect");
+    usePipelineStore.getState().setStageProgress({
+      stage: "detect",
+      fraction: 0.5,
+      message: "x",
+    });
+    usePipelineStore.getState().completeStage("detect");
+    expect(usePipelineStore.getState().stageProgress).toBeNull();
+  });
+});
