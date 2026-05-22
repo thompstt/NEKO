@@ -9,7 +9,6 @@
 
 import type { TextRegion, OcrResponse, TranslationResponse, RegionType } from "../../api/types";
 import SectionLabel from "../shared/SectionLabel";
-import InkButton from "../shared/InkButton";
 import { cn } from "../../util/cn";
 
 interface Props {
@@ -18,13 +17,11 @@ interface Props {
   translation?: TranslationResponse;
   selectedIndex: number | null;
   onSelect: (idx: number) => void;
-  onMarkDone: () => void;
 }
 
-export default function TranscriptPanel({ regions, ocr, translation, selectedIndex, onSelect, onMarkDone }: Props) {
-  const reviewedCount = translation?.translations.length ?? 0;
+export default function TranscriptPanel({ regions, ocr, translation, selectedIndex, onSelect }: Props) {
   return (
-    <aside className="border-l border-ink-3/20 flex flex-col overflow-hidden">
+    <aside className="flex-1 min-h-0 flex flex-col overflow-hidden">
       <div className="px-[22px] pt-4 pb-3 border-b border-ink-3/15 flex items-baseline justify-between shrink-0">
         <div className="font-serif text-[17px] font-semibold">Transcript</div>
         <SectionLabel>
@@ -44,14 +41,6 @@ export default function TranscriptPanel({ regions, ocr, translation, selectedInd
             onClick={() => onSelect(i)}
           />
         ))}
-      </div>
-      <div className="px-[22px] py-3 border-t border-ink-3/15 flex justify-between items-center shrink-0">
-        <span className="font-serif italic text-[11px] text-ink-3">
-          {reviewedCount} of {regions.length} reviewed
-        </span>
-        <InkButton variant="primary" small onClick={onMarkDone}>
-          Mark page done
-        </InkButton>
       </div>
     </aside>
   );

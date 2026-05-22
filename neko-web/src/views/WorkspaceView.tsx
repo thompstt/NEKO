@@ -33,7 +33,6 @@ import { useToastStore } from "../stores/toastStore";
 import { useReconciliation } from "../hooks/useReconciliation";
 
 import DeskHeader from "../components/shared/DeskHeader";
-import PipelineStamps from "../components/shared/PipelineStamps";
 import PageStrip from "../components/workspace/PageStrip";
 import Canvas from "../components/workspace/Canvas";
 import TranscriptPanel from "../components/workspace/TranscriptPanel";
@@ -194,9 +193,10 @@ export default function WorkspaceView() {
   }, [pageId, editorDirty, editorClearDirty]);
 
   // -------- which right-rail panel? --------
+  // RegionInspector / DetectionTuning take over the full rail when active;
+  // otherwise the rail stacks Run progress (top) + Transcript (bottom).
   const showRegionInspector = regionPinned && selectedIdx != null && regions[selectedIdx];
-  const showRunningPanel = runningStage != null;
-  const showDetectionPanel = detectionTuningOpen && !showRegionInspector && !showRunningPanel;
+  const showDetectionPanel = detectionTuningOpen && !showRegionInspector;
   const rightPanelWidth = showRegionInspector ? 420 : 380;
 
   const selectedRegion = selectedIdx != null ? regions[selectedIdx] : null;
@@ -229,6 +229,18 @@ export default function WorkspaceView() {
     }
   }, [pageId, runningStage, toast]);
 
+  const runAll = useCallback(async () => {
+    if (!pageId || runningStage) return;
+    try {
+      await api.runAll(pageId);
+    } catch (err) {
+      if (usePipelineStore.getState().runningStage == null) return;
+      const msg = (err as Error).message;
+      usePipelineStore.getState().setError(msg);
+      toast(`run failed: ${msg}`, "error");
+    }
+  }, [pageId, runningStage, toast]);
+
   const cancelStage = useCallback(async () => {
     if (!pageId || !runningStage) return;
     try { await api.cancelRun(pageId); }
@@ -251,21 +263,6 @@ export default function WorkspaceView() {
           { label: `Chapter`, italic: true, to: chapterId ? `/chapter/${chapterId}` : undefined },
           { label: `p. ${String(pageSortOrder + 1).padStart(3, "0")}`, muted: true },
         ]}
-        right={
-          <div className="flex items-center gap-3">
-            <PipelineStamps done={[...completed]} active={runningStage} onStageClick={runStage} />
-            {runningStage && (
-              <button
-                type="button"
-                onClick={cancelStage}
-                className="font-serif italic text-[12px] text-hanko-dk hover:text-hanko bg-transparent border border-hanko/40 hover:border-hanko rounded-[2px] px-2.5 py-1 cursor-pointer"
-                aria-label={`cancel ${runningStage}`}
-              >
-                ⌫ cancel {runningStage}
-              </button>
-            )}
-          </div>
-        }
       />
 
       <DisconnectBanner />
@@ -295,10 +292,10 @@ export default function WorkspaceView() {
           )}
         </main>
         <aside
-          className="flex flex-col overflow-hidden"
+          className="flex flex-col overflow-hidden border-l border-ink-3/20"
           style={{ width: rightPanelWidth, flex: `0 0 ${rightPanelWidth}px` }}
         >
-          {showRegionInspector && (
+          {showRegionInspector ? (
             <RegionInspector
               region={selectedRegion!}
               regionIndex={selectedIdx!}
@@ -316,20 +313,7 @@ export default function WorkspaceView() {
               onDelete={() => persistRegions(regions.filter((_, i) => i !== selectedIdx))}
               onSave={() => toast("Region saved", "success")}
             />
-          )}
-          {showRunningPanel && (
-            <PipelineRunningPanel
-              completedStages={[...completed]}
-              runningStage={runningStage}
-              loadingModel={loadingModel}
-              stageProgress={stageProgress}
-              regions={[/* fed from SSE region tick events; see HANDOFF */]}
-              gpu="1/1"
-              memory="2.1G"
-              onCancel={cancelStage}
-            />
-          )}
-          {showDetectionPanel && (
+          ) : showDetectionPanel ? (
             <DetectionTuningPanel
               initialThreshold={0.5}
               initialMinSize={24}
@@ -345,16 +329,28 @@ export default function WorkspaceView() {
                 await api.runDetect(pageId);
               }}
             />
-          )}
-          {!showRegionInspector && !showRunningPanel && !showDetectionPanel && (
-            <TranscriptPanel
-              regions={regions}
-              ocr={ocrData}
-              translation={translationData}
-              selectedIndex={selectedIdx}
-              onSelect={(i) => selectRegion(i)}
-              onMarkDone={() => api.markPageDone(pageId)}
-            />
+          ) : (
+            <>
+              <PipelineRunningPanel
+                completedStages={[...completed]}
+                runningStage={runningStage}
+                loadingModel={loadingModel}
+                stageProgress={stageProgress}
+                regions={[/* fed from SSE region tick events; see HANDOFF */]}
+                gpu="1/1"
+                memory="2.1G"
+                onStageClick={runStage}
+                onRunAll={runAll}
+                onCancel={cancelStage}
+              />
+              <TranscriptPanel
+                regions={regions}
+                ocr={ocrData}
+                translation={translationData}
+                selectedIndex={selectedIdx}
+                onSelect={(i) => selectRegion(i)}
+              />
+            </>
           )}
         </aside>
       </div>
