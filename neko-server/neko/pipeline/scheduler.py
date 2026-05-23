@@ -89,7 +89,7 @@ class PipelineScheduler:
         registry: ProviderRegistry,
         sessions: SessionManager,
         gpu: int = 1,
-        cpu: int = 4,
+        cpu: int = 2,
         network: int = 8,
         ocr_region_types: list[str] | None = None,
         translate_region_types: list[str] | None = None,
