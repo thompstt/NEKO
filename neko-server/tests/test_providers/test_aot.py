@@ -157,3 +157,48 @@ class TestAOTProviderLoad:
         await p.load()
         assert p.is_loaded
         assert p._model is not None
+
+
+@pytest.mark.asyncio
+async def test_progress_emits_phase_checkpoints():
+    import io as _io
+    from unittest.mock import MagicMock
+    import numpy as np
+    from PIL import Image
+    import torch
+
+    from neko.providers.inpainting.aot import AOTProvider
+    from neko.core.models import TextRegion
+    from neko.core.enums import BlockType, RegionType
+
+    p = AOTProvider(downloads=None)
+    # Stub _model with a forward that returns the input image tensor untouched.
+    def _fake_forward(img_t, mask_t):
+        return img_t
+    p._model = MagicMock(side_effect=_fake_forward)
+    p._model.__call__ = _fake_forward
+
+    region = TextRegion(
+        bounding_box=(20.0, 20.0, 80.0, 80.0),
+        region_type=RegionType.BUBBLE,
+        block_type=BlockType.TEXT,
+        confidence=1.0,
+    )
+    img = Image.new("RGB", (200, 200), "white")
+    buf = _io.BytesIO(); img.save(buf, format="PNG")
+
+    events: list[tuple[float, str]] = []
+    await p.inpaint(
+        buf.getvalue(),
+        [region],
+        mask_data=None,
+        progress=lambda f, m: events.append((f, m)),
+    )
+
+    fractions = [round(f, 4) for f, _ in events]
+    messages = [m for _, m in events]
+    assert fractions[0] == 0.0
+    assert fractions[-1] == 1.0
+    assert fractions == sorted(fractions)
+    assert "preparing mask…" in messages
+    assert "filling background…" in messages

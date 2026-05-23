@@ -270,7 +270,12 @@ class AOTProvider(InpainterProvider):
         image: bytes,
         regions: list[TextRegion],
         mask_data: Any = None,
+        *,
+        progress=None,
     ) -> bytes:
+        if progress:
+            progress(0.0, "preparing mask…")
+
         async with phase("preprocess"):
             pil_img = Image.open(io.BytesIO(image)).convert("RGB")
             img_np = np.array(pil_img)
@@ -294,6 +299,8 @@ class AOTProvider(InpainterProvider):
             if mask_np.max() == 0:
                 buf = io.BytesIO()
                 pil_img.save(buf, format="PNG")
+                if progress:
+                    progress(1.0, "filling background…")
                 return buf.getvalue()
 
             # 1. Downscale to MAX_SIDE if needed.
@@ -343,6 +350,11 @@ class AOTProvider(InpainterProvider):
         if rec is not None:
             rec.record_extra("downscale_ratio", float(scale))
 
+        if progress:
+            progress(0.05, "preparing mask…")
+
+        if progress:
+            progress(0.5, "filling background…")
         # 5. Forward.
         async with phase("inference"), gpu_peak():
             # Offload sync PyTorch inference so the event loop can still process
@@ -370,4 +382,6 @@ class AOTProvider(InpainterProvider):
             result_img = Image.fromarray(composite)
             buf = io.BytesIO()
             result_img.save(buf, format="PNG")
+            if progress:
+                progress(1.0, "filling background…")
             return buf.getvalue()
