@@ -890,6 +890,101 @@ async def test_detect_stage_publishes_stage_progress_events(
 
 
 @pytest.mark.asyncio
+async def test_run_stage_ocr_publishes_per_region_progress(
+    monkeypatch, session_manager, registry, event_bus,
+    mock_detector, mock_ocr,
+):
+    """OCR provider emits per-region progress → aggregator forwards as
+    stage_progress events on the bus."""
+    from neko.core.models import RecognizedText
+    from tests.conftest import MockOCR
+
+    async def _emit(self, image, regions, *, progress=None):
+        if progress:
+            progress(0.5, "reading text 1 of 2")
+            # Yield so the head publish task gets a chance to run before
+            # the terminal emit overwrites the aggregator's fraction state.
+            await asyncio.sleep(0)
+            progress(1.0, "reading text 2 of 2")
+        return [RecognizedText(region=r, text="hi", confidence=1.0) for r in regions]
+
+    monkeypatch.setattr(MockOCR, "recognize", _emit)
+
+    registry.register(mock_detector)
+    await registry.set_active(PipelineStage.DETECT, "mock-detector")
+    registry.register(mock_ocr)
+    await registry.set_active(PipelineStage.OCR, "mock-ocr")
+
+    sched = PipelineScheduler(registry, session_manager, event_bus=event_bus)
+    session = session_manager.create(make_image())
+
+    # DETECT first so OCR has its dependency satisfied.
+    await sched.run_stage(session.id, PipelineStage.DETECT)
+
+    queue = event_bus.subscribe("stage_progress")
+
+    await sched.run_stage(session.id, PipelineStage.OCR)
+    await asyncio.sleep(0.2)  # let trailing publish drain
+
+    events = []
+    while not queue.empty():
+        events.append(queue.get_nowait())
+
+    fractions = [e["progress"] for e in events]
+    messages = [e["message"] for e in events]
+    assert any(abs(f - 0.5) < 1e-6 for f in fractions), events
+    assert any(abs(f - 1.0) < 1e-6 for f in fractions), events
+    assert "reading text 1 of 2" in messages or "reading text 2 of 2" in messages, messages
+    assert "reading text 2 of 2" in messages, messages
+
+
+@pytest.mark.asyncio
+async def test_run_stage_inpaint_publishes_phase_checkpoints(
+    monkeypatch, session_manager, registry, event_bus,
+    mock_detector, mock_inpainter,
+):
+    """INPAINT provider emits phase-checkpoint progress → aggregator forwards
+    as stage_progress events on the bus."""
+    from tests.conftest import MockInpainter
+
+    async def _emit(self, image, regions, mask_data=None, *, progress=None):
+        if progress:
+            progress(0.0, "preparing mask…")
+            await asyncio.sleep(0)
+            progress(0.5, "filling background…")
+            await asyncio.sleep(0)
+            progress(1.0, "filling background…")
+        return image
+
+    monkeypatch.setattr(MockInpainter, "inpaint", _emit)
+
+    registry.register(mock_detector)
+    await registry.set_active(PipelineStage.DETECT, "mock-detector")
+    registry.register(mock_inpainter)
+    await registry.set_active(PipelineStage.INPAINT, "mock-inpainter")
+
+    sched = PipelineScheduler(registry, session_manager, event_bus=event_bus)
+    session = session_manager.create(make_image())
+
+    # DETECT first so INPAINT has its dependency satisfied.
+    await sched.run_stage(session.id, PipelineStage.DETECT)
+
+    queue = event_bus.subscribe("stage_progress")
+
+    await sched.run_stage(session.id, PipelineStage.INPAINT)
+    await asyncio.sleep(0.2)  # let trailing publish drain
+
+    events = []
+    while not queue.empty():
+        events.append(queue.get_nowait())
+
+    messages = [e["message"] for e in events]
+    fractions = [e["progress"] for e in events]
+    assert "filling background…" in messages, messages
+    assert any(abs(f - 1.0) < 1e-6 for f in fractions), events
+
+
+@pytest.mark.asyncio
 async def test_detect_progress_reaches_one_even_when_aux_fails(
     session_manager, registry, event_bus,
     mock_detector, mock_segmenter, mock_font_detector,
