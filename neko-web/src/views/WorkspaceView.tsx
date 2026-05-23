@@ -20,10 +20,12 @@
  */
 
 import { useCallback, useEffect, useState } from "react";
-import { useParams } from "react-router";
+import { useNavigate, useParams } from "react-router";
 import { useQuery } from "@tanstack/react-query";
 import { api } from "../api/client";
 import { libraryDb } from "../db/libraryDb";
+import { deletePageCascade } from "../util/deletePageCascade";
+import { DeletePageConfirmDialog } from "../components/library/LibraryDialogs";
 import { usePipelineStore } from "../stores/pipelineStore";
 import { useWorkspaceStore } from "../stores/workspaceStore";
 import { useEditorStore } from "../stores/editorStore";
@@ -75,6 +77,9 @@ export default function WorkspaceView() {
   const [ocrData, setOcrData] = useState<OcrResponse | undefined>();
   const [translationData, setTranslationData] = useState<TranslationResponse | undefined>();
   const [imageSize, setImageSize] = useState<{ width: number; height: number } | null>(null);
+  const navigate = useNavigate();
+  const [stripRefreshTick, setStripRefreshTick] = useState(0);
+  const [pendingDelete, setPendingDelete] = useState<{ pageId: string; pageNumber: number } | null>(null);
 
   const toast = useToastStore((s) => s.show);
 
@@ -252,6 +257,42 @@ export default function WorkspaceView() {
     }
   }, [pageId, runningStage, toast]);
 
+  const handleDeletePage = useCallback(async () => {
+    if (!pendingDelete) return;
+    const targetPageId = pendingDelete.pageId;
+    const db = await libraryDb();
+    const row = (await db.getAllFromIndex("pages", "by-pageId", targetPageId))[0];
+    if (!row) {
+      setPendingDelete(null);
+      return;
+    }
+    const chapterRowsBefore = chapterId
+      ? (await db.getAllFromIndex("pages", "by-chapter", chapterId)).sort((a, b) => a.sortOrder - b.sortOrder)
+      : [];
+    try {
+      await deletePageCascade(row);
+      toast(`Deleted page ${pendingDelete.pageNumber}`, "info");
+    } catch (err) {
+      toast(`Delete partially failed: ${(err as Error).message}`, "error");
+    }
+    setPendingDelete(null);
+
+    if (targetPageId === pageId) {
+      const idx = chapterRowsBefore.findIndex((p) => p.serverPageId === targetPageId);
+      const next = chapterRowsBefore[idx + 1] ?? chapterRowsBefore[idx - 1];
+      if (next) {
+        navigate(`/workspace/${next.serverPageId}`);
+      } else if (chapterId) {
+        navigate(`/chapter/${chapterId}`);
+      } else {
+        navigate("/");
+      }
+      return;
+    }
+
+    setStripRefreshTick((t) => t + 1);
+  }, [pendingDelete, pageId, chapterId, navigate, toast]);
+
   const cancelStage = useCallback(async () => {
     if (!pageId || !runningStage) return;
     try { await api.cancelRun(pageId); }
@@ -279,7 +320,12 @@ export default function WorkspaceView() {
       <DisconnectBanner />
 
       <div className="flex flex-1 overflow-hidden min-h-0">
-        <PageStrip chapterId={chapterId} currentPageId={pageId} />
+        <PageStrip
+          chapterId={chapterId}
+          currentPageId={pageId}
+          refreshTick={stripRefreshTick}
+          onDelete={(serverPageId, pageNumber) => setPendingDelete({ pageId: serverPageId, pageNumber })}
+        />
         <main className="relative flex-1 overflow-hidden flex items-center justify-center">
           <Canvas
             pageId={pageId}
@@ -365,6 +411,13 @@ export default function WorkspaceView() {
           )}
         </aside>
       </div>
+
+      <DeletePageConfirmDialog
+        open={pendingDelete != null}
+        pageNumber={pendingDelete?.pageNumber ?? null}
+        onClose={() => setPendingDelete(null)}
+        onConfirm={handleDeletePage}
+      />
     </div>
   );
 }

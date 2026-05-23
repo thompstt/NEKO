@@ -2,7 +2,8 @@
  * PageStrip — the workspace's left rail listing every page in this chapter
  * as a small vertical-aspect card with stage progress dots underneath.
  *
- * Clicking a card navigates to that page's workspace.
+ * Clicking a card navigates to that page's workspace. A hover ✕ on each
+ * card fires `onDelete(serverPageId, pageNumber)` when provided.
  */
 
 import { useEffect, useState } from "react";
@@ -17,11 +18,14 @@ import PageThumb from "../shared/PageThumb";
 interface Props {
   chapterId: string | null;
   currentPageId: string;
+  /** Bump this to force a re-fetch (e.g. after deleting a page). */
+  refreshTick?: number;
+  onDelete?: (serverPageId: string, pageNumber: number) => void;
 }
 
 interface Row { pageId: string; sortOrder: number; completedStages: PipelineStage[]; }
 
-export default function PageStrip({ chapterId, currentPageId }: Props) {
+export default function PageStrip({ chapterId, currentPageId, refreshTick = 0, onDelete }: Props) {
   const [rows, setRows] = useState<Row[]>([]);
   const navigate = useNavigate();
 
@@ -45,7 +49,7 @@ export default function PageStrip({ chapterId, currentPageId }: Props) {
       if (!cancelled) setRows(detailed);
     })();
     return () => { cancelled = true; };
-  }, [chapterId]);
+  }, [chapterId, refreshTick]);
 
   return (
     <aside className="border-r border-ink-3/20 px-3.5 py-4 flex flex-col min-h-0 w-[108px]">
@@ -56,30 +60,49 @@ export default function PageStrip({ chapterId, currentPageId }: Props) {
       <div className="flex flex-col gap-[7px] overflow-y-auto flex-1 min-h-0 pr-0.5">
         {rows.map((r) => {
           const sel = r.pageId === currentPageId;
+          const pageNumber = r.sortOrder + 1;
           return (
-            <button
+            <div
               key={r.pageId}
-              onClick={() => navigate(`/workspace/${r.pageId}`)}
-              className={`relative aspect-[2/3] overflow-hidden rounded-[2px] cursor-pointer transition-colors ${
+              className={`group relative aspect-[2/3] overflow-hidden rounded-[2px] transition-colors ${
                 sel
                   ? "bg-page border-[1.5px] border-hanko"
                   : "bg-paper-dk border border-ink-3/30 hover:border-ink-3"
               }`}
             >
-              <div className="absolute inset-0">
+              <button
+                type="button"
+                onClick={() => navigate(`/workspace/${r.pageId}`)}
+                className="absolute inset-0 cursor-pointer bg-transparent border-0 p-0"
+                aria-label={`Open page ${pageNumber}`}
+              />
+              <div className="absolute inset-0 pointer-events-none">
                 <PageThumb pageId={r.pageId} />
               </div>
               <span
-                className={`absolute top-1 left-1 px-1 rounded-sm font-serif italic text-[10px] bg-paper/85 ${
+                className={`absolute top-1 left-1 px-1 rounded-sm font-serif italic text-[10px] bg-paper/85 pointer-events-none ${
                   sel ? "text-hanko font-semibold" : "text-ink-3"
                 }`}
               >
-                {String(r.sortOrder + 1).padStart(3, "0")}
+                {String(pageNumber).padStart(3, "0")}
               </span>
-              <div className="absolute bottom-1 left-1 right-1 flex bg-paper/85 rounded-sm px-1 py-0.5">
+              <div className="absolute bottom-1 left-1 right-1 flex bg-paper/85 rounded-sm px-1 py-0.5 pointer-events-none">
                 <ProgressDots done={r.completedStages} size={4} gap={2} />
               </div>
-            </button>
+              {onDelete && (
+                <button
+                  type="button"
+                  aria-label={`Delete page ${pageNumber}`}
+                  onClick={(e) => {
+                    e.stopPropagation();
+                    onDelete(r.pageId, pageNumber);
+                  }}
+                  className="absolute top-1 right-1 w-5 h-5 rounded-full bg-paper/90 border border-ink-3/30 flex items-center justify-center font-serif text-ink-2 text-[11px] leading-none cursor-pointer opacity-0 group-hover:opacity-100 hover:bg-hanko hover:text-page hover:border-hanko transition-opacity"
+                >
+                  ×
+                </button>
+              )}
+            </div>
           );
         })}
       </div>
