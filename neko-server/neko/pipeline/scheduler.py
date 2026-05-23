@@ -15,7 +15,7 @@ from neko.core.models import DetectionResult, FontHints, RecognizedText, TextReg
 from neko.pipeline.session import SessionManager
 from neko.pipeline.reading_order import sort_for_reading
 from neko.providers.base import ProgressCallback, SegmenterProvider, FontDetectorProvider
-from neko.pipeline.stage_progress import DETECT_WEIGHTS, StageProgressAggregator
+from neko.pipeline.stage_progress import StageProgressAggregator, stage_progress_config
 from neko.runtime.perf import (
     PhaseRecorder,
     new_run_id,
@@ -226,21 +226,18 @@ class PipelineScheduler:
         self,
         stage: PipelineStage,
         session,
-        detect_progress: ProgressCallback | None = None,
+        primary_progress: ProgressCallback | None = None,
     ) -> Any:
         """Call the already-loaded primary provider method for *stage*.
 
-        Auxiliary dispatch (for DETECT) is handled separately in ``run_stage`` so the
-        primary's resource semaphore is released before auxiliaries try to acquire
-        the same semaphore — otherwise providers sharing a resource type (e.g.,
-        RT-DETR and CTDSegmenter, both GPU) deadlock on the non-re-entrant lock.
+        Auxiliary dispatch (for DETECT) is handled separately in ``run_stage``.
         """
         provider = self._registry.get(stage)
         if provider is None:
             raise RuntimeError(f"Provider for stage '{stage.value}' is not loaded")
 
         if stage == PipelineStage.DETECT:
-            return await provider.detect(session.image, progress=detect_progress)
+            return await provider.detect(session.image, progress=primary_progress)
 
         if stage == PipelineStage.OCR:
             detection: DetectionResult = session.artifacts[PipelineStage.DETECT]
@@ -250,7 +247,7 @@ class PipelineScheduler:
             filtered = [r for r, m in zip(all_regions, mask) if m]
             log.info("OCR: %d/%d regions (default types: %s)", len(filtered), len(all_regions), self._ocr_region_types)
 
-            ocr_results = await provider.recognize(session.image, filtered)
+            ocr_results = await provider.recognize(session.image, filtered, progress=primary_progress)
 
             result_iter = iter(ocr_results)
             expanded: list[RecognizedText] = []
@@ -269,7 +266,7 @@ class PipelineScheduler:
             to_translate = [r for r, m in zip(recognized, mask) if m]
             log.info("Translate: %d/%d regions (default types: %s)", len(to_translate), len(recognized), self._translate_region_types)
 
-            results = await provider.translate(to_translate)
+            results = await provider.translate(to_translate, progress=primary_progress)
 
             result_iter = iter(results)
             expanded_t: list[TranslatedText] = []
@@ -287,16 +284,16 @@ class PipelineScheduler:
             )
             log.info("Inpaint: %d/%d regions (default types: %s)", len(filtered), len(detection.regions), self._inpaint_region_types)
             return await provider.inpaint(
-                session.image, filtered, detection.mask
+                session.image, filtered, detection.mask, progress=primary_progress,
             )
 
         if stage == PipelineStage.RENDER:
-            # Use cleaned image when available, fall back to original
             image = session.cleaned_image or session.image
             edits = self._sessions.load_edits(session.id)
             overrides = edits.text_overrides if edits else None
             return await provider.render(
-                image, session.translated_texts, overrides=overrides
+                image, session.translated_texts, overrides=overrides,
+                progress=primary_progress,
             )
 
         raise ValueError(f"Unknown stage: {stage}")  # pragma: no cover
@@ -402,34 +399,35 @@ class PipelineScheduler:
         if owns_current_task:
             self._current_run_task = asyncio.current_task()
 
-        # Build the stage_progress aggregator (DETECT only, when event_bus is wired).
-        detect_agg: StageProgressAggregator | None = None
-        if stage == PipelineStage.DETECT and self._event_bus is not None:
+        # Build the stage_progress aggregator for any stage when event_bus is wired.
+        agg: StageProgressAggregator | None = None
+        if self._event_bus is not None:
             present = {provider.name}
-            for aux in self._registry.get_auxiliaries(PipelineStage.DETECT):
-                present.add(aux.name)
-            detect_agg = StageProgressAggregator(
+            if stage == PipelineStage.DETECT:
+                for aux in self._registry.get_auxiliaries(PipelineStage.DETECT):
+                    present.add(aux.name)
+            weights, message_fn = stage_progress_config(stage, provider.name)
+            agg = StageProgressAggregator(
                 stage=stage,
                 page_id=page_id,
                 run_id=run_id,
-                weights=DETECT_WEIGHTS,
+                weights=weights,
+                message_fn=message_fn,
                 event_bus=self._event_bus,
                 present_providers=present,
             )
-        detect_primary_cb = (
-            detect_agg.make_provider_callback(provider.name) if detect_agg else None
-        )
+        primary_progress = agg.make_provider_callback(provider.name) if agg else None
 
         async with AsyncExitStack() as agg_stack:
-            if detect_agg is not None:
-                await agg_stack.enter_async_context(detect_agg)
+            if agg is not None:
+                await agg_stack.enter_async_context(agg)
             try:
                 wait_start = time.perf_counter()
                 async with semaphore:
                     sema_wait_ms = (time.perf_counter() - wait_start) * 1000.0
                     hold_start = time.perf_counter()
                     result = await self._dispatch(
-                        stage, session, detect_progress=detect_primary_cb,
+                        stage, session, primary_progress=primary_progress,
                     )
                     sema_hold_ms = (time.perf_counter() - hold_start) * 1000.0
 
@@ -449,7 +447,7 @@ class PipelineScheduler:
                         aux_start = time.perf_counter()
                         result = await self._run_detect_auxiliaries(
                             result, session.image, auxiliaries, page_id,
-                            aggregator=detect_agg,
+                            aggregator=agg,
                         )
                         aux_fan_out_ms = (time.perf_counter() - aux_start) * 1000.0
                         token = set_recorder(recorder)
