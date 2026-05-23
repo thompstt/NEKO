@@ -243,6 +243,7 @@ class AOTProvider(InpainterProvider):
 
     HF_REPO = "mayocream/aot-inpainting"
     HF_FILE = "model.safetensors"
+    HF_REPOS = [HF_REPO]
     MAX_SIDE = 1024
     PAD_MOD = 8
 

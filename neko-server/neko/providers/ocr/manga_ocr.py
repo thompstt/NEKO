@@ -45,6 +45,8 @@ class MangaOcrProvider(OCRProvider):
     HF_FILE_TOKENIZER_CFG = "tokenizer_config.json"
     HF_FILE_SPECIAL_TOKENS = "special_tokens_map.json"
 
+    HF_REPOS = [HF_REPO_ONNX, HF_REPO_TOKENIZER]
+
     CROP_PAD_PX = 4
     MIN_CROP_PX = 8
     MAX_LENGTH = 300  # matches the published generation_config.json default

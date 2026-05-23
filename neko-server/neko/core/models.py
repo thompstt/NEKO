@@ -71,6 +71,10 @@ class ProviderInfo(BaseModel):
     resource_type: ResourceType
     status: ProviderStatus
     load_progress: float | None = None
+    # Model registry IDs this provider depends on. Empty for cloud APIs
+    # (DeepL, Google Translate, etc.) — those have nothing to download.
+    # Populated by the ProviderRegistry when a ModelRegistry is attached.
+    model_ids: list[str] = []
 
 
 class TextOverride(BaseModel):

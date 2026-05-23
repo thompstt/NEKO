@@ -41,14 +41,56 @@ async def list_providers(registry: ProviderRegistry = Depends(get_registry)):
     return [info.model_dump() for info in registry.list_providers()]
 
 
+@config_router.post("/config/providers/{stage}/{name}/load")
+async def load_provider(
+    stage: str,
+    name: str,
+    request: Request,
+    registry: ProviderRegistry = Depends(get_registry),
+):
+    """Load a specific provider into memory.
+
+    For primary-role providers this also makes them the active provider for
+    the stage (and unloads the previously active primary). For aux roles
+    (segmenter, font_detector, etc.) it just loads — the active dict is
+    untouched since aux providers always run alongside the primary.
+    """
+    from neko.core.enums import PipelineStage
+    try:
+        stage_enum = PipelineStage(stage)
+    except ValueError:
+        raise HTTPException(status_code=422, detail=f"Unknown stage '{stage}'")
+    try:
+        provider = await registry.load_provider(stage_enum, name)
+    except KeyError as exc:
+        raise HTTPException(status_code=404, detail=str(exc))
+    except Exception as exc:  # noqa: BLE001 — surface load failures to the UI
+        raise HTTPException(status_code=500, detail=f"Load failed: {exc}")
+
+    # Persist active provider for primary roles, matching PUT /config.
+    config = request.app.state.config
+    if getattr(provider, "role", "primary") == "primary":
+        config.active_providers[stage_enum] = name
+        if getattr(config, "config_path", None):
+            config.save()
+    return {"status": "loaded", "stage": stage, "provider": name}
+
+
 @config_router.put("/config")
 async def update_config(request: Request, registry: ProviderRegistry = Depends(get_registry)):
-    """Update active providers and save to TOML if config_path is set."""
+    """Patch the live config — active providers and/or region-type routing.
+
+    Both surfaces are persisted to TOML on the same call when a config_path
+    is set. The scheduler picks up region-type changes immediately; new
+    runs see the updated defaults.
+    """
     body = await request.json()
     config = request.app.state.config
+    scheduler = request.app.state.scheduler
 
-    # Apply updates to active_providers
-    from neko.core.enums import PipelineStage
+    from neko.core.enums import PipelineStage, RegionType
+
+    # ---- active providers ----
     updates = body.get("active_providers", {})
     for stage_key, provider_name in updates.items():
         try:
@@ -61,6 +103,28 @@ async def update_config(request: Request, registry: ProviderRegistry = Depends(g
         except KeyError as exc:
             raise HTTPException(status_code=422, detail=str(exc))
 
+    # ---- region-type routing defaults ----
+    _ROUTING_FIELDS = {
+        "ocr_region_types": (PipelineStage.OCR, "ocr_region_types"),
+        "translate_region_types": (PipelineStage.TRANSLATE, "translate_region_types"),
+        "inpaint_region_types": (PipelineStage.INPAINT, "inpaint_region_types"),
+    }
+    valid_region_types = {rt.value for rt in RegionType}
+    for body_key, (stage, attr) in _ROUTING_FIELDS.items():
+        if body_key not in body:
+            continue
+        raw = body[body_key]
+        if not isinstance(raw, list) or not all(isinstance(x, str) for x in raw):
+            raise HTTPException(status_code=422, detail=f"{body_key} must be a list of strings")
+        bad = [x for x in raw if x not in valid_region_types]
+        if bad:
+            raise HTTPException(
+                status_code=422,
+                detail=f"{body_key} contains invalid region types: {bad}",
+            )
+        setattr(config, attr, list(raw))
+        scheduler.set_region_types(stage, list(raw))
+
     # Persist if config_path is set
     if getattr(config, "config_path", None):
         config.save()
@@ -68,7 +132,9 @@ async def update_config(request: Request, registry: ProviderRegistry = Depends(g
     return {"status": "updated", "active_providers": {
         (k.value if hasattr(k, "value") else k): v
         for k, v in config.active_providers.items()
-    }}
+    }, "ocr_region_types": list(config.ocr_region_types),
+       "translate_region_types": list(config.translate_region_types),
+       "inpaint_region_types": list(config.inpaint_region_types)}
 
 
 # ---------------------------------------------------------------------------

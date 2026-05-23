@@ -52,7 +52,17 @@ export default function DeskHeader({ section, crumbs = [], right }: Props) {
           </div>
         )}
       </div>
-      <div className="flex items-center gap-3.5">{right}</div>
+      <div className="flex items-center gap-3.5">
+        {right}
+        <Link
+          to="/settings"
+          aria-label="Settings"
+          title="Settings"
+          className="font-serif text-[20px] leading-none text-ink-3 hover:text-ink no-underline cursor-pointer select-none"
+        >
+          ⚙
+        </Link>
+      </div>
     </header>
   );
 }

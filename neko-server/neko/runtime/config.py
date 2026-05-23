@@ -42,8 +42,6 @@ class ServerConfig(BaseSettings):
     # --- Secrets (from env / .env / ~/.neko/secrets.toml) ---
     deepl_api_key: str | None = None
     google_api_key: str | None = None
-    google_vision_api_key: str | None = None
-    stability_api_key: str | None = None
     neko_auth_token: str | None = None
 
     # --- Preferences (from TOML) ---
@@ -130,6 +128,16 @@ class ServerConfig(BaseSettings):
             if "mask_cleanup_region_types" in ctd and "mask_cleanup_region_types" not in data:
                 data["mask_cleanup_region_types"] = ctd["mask_cleanup_region_types"]
 
+        # Routing defaults (region-type allow-lists per pipeline stage).
+        routing = toml_data.get("routing", {})
+        if isinstance(routing, dict):
+            if "ocr" in routing and "ocr_region_types" not in data:
+                data["ocr_region_types"] = list(routing["ocr"])
+            if "translate" in routing and "translate_region_types" not in data:
+                data["translate_region_types"] = list(routing["translate"])
+            if "inpaint" in routing and "inpaint_region_types" not in data:
+                data["inpaint_region_types"] = list(routing["inpaint"])
+
         # Active providers section
         providers_raw = toml_data.get("active_providers", {})
         providers: dict[PipelineStage, str] = dict(_DEFAULT_PROVIDERS)
@@ -165,6 +173,11 @@ class ServerConfig(BaseSettings):
                 "gpu": self.gpu_concurrency,
                 "cpu": self.cpu_concurrency,
                 "network": self.network_concurrency,
+            },
+            "routing": {
+                "ocr": list(self.ocr_region_types),
+                "translate": list(self.translate_region_types),
+                "inpaint": list(self.inpaint_region_types),
             },
             "detect": {
                 "ctd": {

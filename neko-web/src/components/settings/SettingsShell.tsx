@@ -31,7 +31,7 @@ export default function SettingsShell({ title, description, children }: Props) {
 
   return (
     <div className="bg-desk h-full flex flex-col font-sans text-ink">
-      <DeskHeader section="Settings" crumbs={[{ label: active.label, italic: true }]} />
+      <DeskHeader />
       <div className="grid flex-1 min-h-0" style={{ gridTemplateColumns: "200px 1fr" }}>
         <aside className="border-r border-ink-3/20 px-4 pt-5">
           <SectionLabel className="block mb-3.5">settings</SectionLabel>

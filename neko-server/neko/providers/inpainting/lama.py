@@ -193,6 +193,7 @@ class LaMaProvider(InpainterProvider):
 
     HF_REPO = "mayocream/lama-manga"
     HF_FILE = "lama-manga.safetensors"
+    HF_REPOS = [HF_REPO]
     CROP_MARGIN = 256
     CROP_TRIGGER = 4096
     PAD_MOD = 8

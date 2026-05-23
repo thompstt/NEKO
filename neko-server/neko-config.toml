@@ -15,6 +15,17 @@ gpu = 1
 cpu = 4
 network = 8
 
+[routing]
+ocr = [
+    "caption",
+]
+translate = [
+    "caption",
+]
+inpaint = [
+    "caption",
+]
+
 [detect.ctd]
 # Tiled native-resolution inference: split the page into 1024x1024 tiles,
 # segment each at training scale, fuse via max-pool. ~3.7x baseline cost

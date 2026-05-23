@@ -21,31 +21,22 @@ ProgressCallback = Callable[[float, str], None]
 # in order. Roles with a single occupant (segmenter, font_detector, render)
 # are intentionally absent — there is nothing to fall back to.
 FALLBACK_ORDER: dict[tuple[PipelineStage, str], list[str]] = {
-    (PipelineStage.DETECT, "primary"): ["rtdetr-comic", "google-vision"],
+    (PipelineStage.DETECT, "primary"): ["rtdetr-comic"],
     (PipelineStage.OCR, "primary"): ["manga-ocr", "paddleocr-vl"],
     (PipelineStage.TRANSLATE, "primary"): ["deepl", "google-translate"],
-    (PipelineStage.INPAINT, "primary"): ["aot", "lama", "stability"],
+    (PipelineStage.INPAINT, "primary"): ["aot", "lama"],
 }
 
 
 def _provider_eligible(provider) -> tuple[bool, str | None]:
     """Return (eligible, skip_reason) for a fallback candidate.
 
-    Eligibility is intentionally narrow:
-    - Stability inpainter and Google Vision detector are stubs (their
-      core methods raise NotImplementedError today).
-    - DeepL / Google Translate require an api_key.
-
-    Anything else is eligible. Returning (False, reason) means
-    `preload_with_fallback` skips this provider silently — no
-    model_load_error is emitted, since "no credentials" or "stub" is a
-    config issue, not a load failure worth toasting.
+    Cloud translators require an api_key; without one, skip silently —
+    `preload_with_fallback` doesn't emit a model_load_error for "no
+    credentials" since that's a config issue, not a load failure worth
+    toasting. Anything else is eligible.
     """
     name = getattr(provider, "name", "")
-    if name == "stability":
-        return False, "stability inpainter has no implementation yet"
-    if name == "google-vision":
-        return False, "google-vision detector has no implementation yet"
     if name == "deepl" and not getattr(provider, "_api_key", None):
         return False, "DEEPL_API_KEY not configured"
     if name == "google-translate" and not getattr(provider, "_api_key", None):
@@ -92,6 +83,14 @@ class ProviderRegistry:
         self._active: dict[PipelineStage, str] = {}
         self._loading: dict[str, asyncio.Event] = {}
         self._event_bus = event_bus
+        # Optional ModelRegistry attached post-construction (the model
+        # registry is created later in app startup). Used by list_providers()
+        # to surface model_ids per provider.
+        self._model_registry = None  # type: ignore[assignment]
+
+    def attach_model_registry(self, model_registry) -> None:
+        """Late-bind the ModelRegistry so list_providers can resolve repos."""
+        self._model_registry = model_registry
 
     # ------------------------------------------------------------------
     # Registration
@@ -290,6 +289,78 @@ class ProviderRegistry:
         )
         return None
 
+    async def load_provider(
+        self,
+        stage: PipelineStage,
+        name: str,
+        progress_callback: ProgressCallback | None = None,
+    ) -> BaseProvider:
+        """Load a specific provider into memory.
+
+        For primary role, this also makes the provider the active one for
+        its stage (unloading the previously-active primary if needed). For
+        non-primary roles (segmenter, font_detector, etc.) this just loads
+        — the active dict is not touched, since aux providers always run
+        as part of the stage and don't compete for a single slot.
+
+        Concurrent callers for the same (stage, name) deduplicate via an
+        asyncio.Event. Emits `model_loading` / `model_loaded` /
+        `model_load_error` on the event bus.
+        """
+        providers_for_stage = self._providers.get(stage, {})
+        if name not in providers_for_stage:
+            raise KeyError(
+                f"Provider '{name}' is not registered for stage '{stage}'"
+            )
+        provider = providers_for_stage[name]
+        role = getattr(provider, "role", "primary")
+
+        if role == "primary" and self._active.get(stage) != name:
+            # set_active handles unloading any previously-active primary.
+            await self.set_active(stage, name)
+
+        if provider.is_loaded:
+            return provider
+
+        load_key = f"{stage.value}:{name}"
+        if load_key in self._loading:
+            await self._loading[load_key].wait()
+            return provider
+
+        done_event = asyncio.Event()
+        self._loading[load_key] = done_event
+        wrapped = _throttled_progress(stage.value, name, progress_callback)
+        try:
+            await self._event_bus.publish(
+                "model_loading", {"stage": stage.value, "provider": name},
+            )
+            start = time.perf_counter()
+            await provider.load(wrapped)
+            duration_ms = (time.perf_counter() - start) * 1000.0
+            log.info(
+                "model_loaded",
+                extra={
+                    "event_type": "model_loaded",
+                    "stage": stage.value,
+                    "provider": name,
+                    "duration_ms": duration_ms,
+                },
+            )
+            await self._event_bus.publish(
+                "model_loaded", {"stage": stage.value, "provider": name},
+            )
+        except Exception as exc:
+            await self._event_bus.publish("model_load_error", {
+                "stage": stage.value,
+                "provider": name,
+                "error": f"{type(exc).__name__}: {exc}",
+            })
+            raise
+        finally:
+            done_event.set()
+            self._loading.pop(load_key, None)
+        return provider
+
     def start_background_load(self, stage: PipelineStage) -> None:
         """Schedule a background load for the active provider of *stage*.
 
@@ -384,6 +455,13 @@ class ProviderRegistry:
 
     def list_providers(self) -> list[ProviderInfo]:
         """Return ProviderInfo for every registered provider."""
+        # Build a repo_id -> [model_id] index once. Providers may share repos
+        # (e.g. CTDSegmenter and a future variant), so this is a list.
+        repo_index: dict[str, list[str]] = {}
+        if self._model_registry is not None:
+            for entry in self._model_registry.list_all():
+                repo_index.setdefault(entry.repo_id, []).append(entry.id)
+
         infos: list[ProviderInfo] = []
         for stage, providers in self._providers.items():
             for name, provider in providers.items():
@@ -393,6 +471,9 @@ class ProviderRegistry:
                     status = ProviderStatus.LOADING
                 else:
                     status = ProviderStatus.NOT_LOADED
+                model_ids: list[str] = []
+                for repo in getattr(type(provider), "HF_REPOS", []) or []:
+                    model_ids.extend(repo_index.get(repo, []))
                 infos.append(
                     ProviderInfo(
                         name=name,
@@ -400,6 +481,7 @@ class ProviderRegistry:
                         role=getattr(provider, "role", "primary"),
                         resource_type=provider.resource_type,
                         status=status,
+                        model_ids=model_ids,
                     )
                 )
         return infos

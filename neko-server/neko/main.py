@@ -62,10 +62,20 @@ def create_app(config_path=None, env_file=None) -> FastAPI:
 
     @asynccontextmanager
     async def lifespan(app: FastAPI) -> AsyncIterator[None]:
-        # Load config
+        # Load config. If no explicit path was passed, look for a
+        # neko-config.toml in the current working directory — that's where
+        # `uvicorn neko.main:create_app --factory` is normally run from. A
+        # discovered path is necessary for live edits (PUT /config) to
+        # persist back to disk.
+        effective_config_path = config_path
+        if effective_config_path is None:
+            default = Path("neko-config.toml")
+            if default.exists():
+                effective_config_path = default
+
         config_kwargs: dict = {}
-        if config_path is not None:
-            config_kwargs["config_path"] = config_path
+        if effective_config_path is not None:
+            config_kwargs["config_path"] = effective_config_path
         if env_file is not None:
             config_kwargs["_env_file"] = env_file
 
@@ -92,14 +102,12 @@ def create_app(config_path=None, env_file=None) -> FastAPI:
 
         # Provider imports
         from neko.providers.detection.rtdetr_detector import RTDETRDetector
-        from neko.providers.detection.google_vision import GoogleVisionDetector
         from neko.providers.detection.ctd_segmenter import CTDSegmenter
         from neko.providers.detection.font_detector import FontDetector
         from neko.providers.ocr.paddle_ocr_vl import PaddleOCRVLProvider
         from neko.providers.ocr.manga_ocr import MangaOcrProvider
         from neko.providers.inpainting.lama import LaMaProvider
         from neko.providers.inpainting.aot import AOTProvider
-        from neko.providers.inpainting.stability import StabilityInpainter
         from neko.providers.translation.deepl import DeepLTranslator
         from neko.providers.translation.google_translate import GoogleTranslator
         from neko.providers.rendering.neko_renderer import NekoRenderer
@@ -186,6 +194,10 @@ def create_app(config_path=None, env_file=None) -> FastAPI:
         )
         await download_manager.start()
 
+        # Late-bind the model registry so list_providers() can resolve each
+        # provider's HF_REPOS to model IDs for the Settings UI.
+        registry.attach_model_registry(model_registry)
+
         # Auto-detect hardware
         device = torch_device()
         quiet_ort_logging()
@@ -203,12 +215,10 @@ def create_app(config_path=None, env_file=None) -> FastAPI:
             tile_overlap=config.ctd_tile_overlap,
         ))
         registry.register(FontDetector(downloads=download_manager, onnx_providers=ort_providers_cpu))
-        registry.register(GoogleVisionDetector())
         registry.register(PaddleOCRVLProvider(downloads=download_manager))
         registry.register(MangaOcrProvider(downloads=download_manager, onnx_providers=ort_providers_cpu))
         registry.register(LaMaProvider(downloads=download_manager, device=device))
         registry.register(AOTProvider(downloads=download_manager, device=device))
-        registry.register(StabilityInpainter())
         registry.register(DeepLTranslator(api_key=config.deepl_api_key))
         registry.register(GoogleTranslator(api_key=config.google_api_key))
         registry.register(NekoRenderer(font_path=config.font_path))

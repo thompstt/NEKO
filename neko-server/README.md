@@ -89,4 +89,4 @@ pytest tests/test_providers -v            # provider-level unit tests only
 ## Configuration
 
 - `neko-config.toml` — server preferences (cache dirs, concurrency, active providers).
-- `.env` — secrets: `DEEPL_API_KEY`, `GOOGLE_VISION_API_KEY`, `STABILITY_API_KEY`, `NEKO_AUTH_TOKEN`.
+- `.env` — secrets: `DEEPL_API_KEY`, `NEKO_AUTH_TOKEN`.

@@ -6,7 +6,7 @@
  * "Keyboard bindings" — so they stay in sync with the actual handlers.
  */
 
-const GROUPS = [
+export const SHORTCUT_GROUPS: ReadonlyArray<{ title: string; items: ReadonlyArray<readonly [string, string]> }> = [
   {
     title: "Pipeline",
     items: [
@@ -68,7 +68,7 @@ export default function ShortcutsCard({ open, onClose }: Props) {
           <button onClick={onClose} className="bg-transparent border-0 text-ink-3 font-serif text-[18px] cursor-pointer">✕</button>
         </header>
         <div className="p-7 overflow-y-auto flex-1 grid grid-cols-2 gap-8">
-          {GROUPS.map((g) => (
+          {SHORTCUT_GROUPS.map((g) => (
             <section key={g.title}>
               <h3 className="font-serif text-[14px] font-semibold mt-0 mb-3 pb-1.5 border-b border-ink-3/20">{g.title}</h3>
               {g.items.map(([k, d]) => (

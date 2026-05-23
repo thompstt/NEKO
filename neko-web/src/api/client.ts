@@ -132,6 +132,16 @@ export const api = {
   getConfig: () => apiFetch<ConfigResponse>("/config", { method: "GET" }),
   updateConfig: (activeProviders: Record<string, string>) => apiJson<ConfigResponse>("/config", "PUT", { activeProviders }),
   listProviders: () => apiFetch<ProviderInfo[]>("/config/providers", { method: "GET" }),
+  /**
+   * Load a specific provider into memory. For primary-role providers this
+   * also makes the provider active (unloading any previously-active
+   * primary). For aux roles (segmenter, font_detector), just loads — they
+   * don't compete for the single active slot.
+   */
+  loadProvider: (stage: string, name: string) =>
+    apiJson<{ status: string; stage: string; provider: string }>(
+      `/config/providers/${stage}/${name}/load`, "POST",
+    ),
 
   listModels: () => apiFetch<ModelInfo[]>("/config/models", { method: "GET" }),
   addModel: (req: AddModelRequest) => apiJson<ModelInfo>("/config/models", "POST", req),

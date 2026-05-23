@@ -304,24 +304,23 @@ def _make_named_provider(base_cls, name, stage, role="primary",
 
 class TestIterRoleChain:
     def test_active_first_then_other_primaries_in_fallback_order(self, registry):
-        rtdetr = _make_named_provider(DetectorProvider, "rtdetr-comic", PipelineStage.DETECT)
-        gv = _make_named_provider(DetectorProvider, "google-vision", PipelineStage.DETECT)
-        registry.register(rtdetr)
-        registry.register(gv)
-        registry._active[PipelineStage.DETECT] = "google-vision"
-
-        chain = list(registry.iter_role_chain(PipelineStage.DETECT, "primary"))
-        names = [p.name for p in chain]
-        assert names == ["google-vision", "rtdetr-comic"]
-
-    def test_inpaint_default_order_is_aot_lama_stability(self, registry):
         aot = _make_named_provider(InpainterProvider, "aot", PipelineStage.INPAINT)
         lama = _make_named_provider(InpainterProvider, "lama", PipelineStage.INPAINT)
-        stab = _make_named_provider(InpainterProvider, "stability", PipelineStage.INPAINT)
-        registry.register(aot); registry.register(lama); registry.register(stab)
+        registry.register(aot)
+        registry.register(lama)
+        registry._active[PipelineStage.INPAINT] = "lama"
+
+        chain = list(registry.iter_role_chain(PipelineStage.INPAINT, "primary"))
+        names = [p.name for p in chain]
+        assert names == ["lama", "aot"]
+
+    def test_inpaint_default_order_is_aot_lama(self, registry):
+        aot = _make_named_provider(InpainterProvider, "aot", PipelineStage.INPAINT)
+        lama = _make_named_provider(InpainterProvider, "lama", PipelineStage.INPAINT)
+        registry.register(aot); registry.register(lama)
         # No active set → chain follows the FALLBACK_ORDER list directly.
         chain = list(registry.iter_role_chain(PipelineStage.INPAINT, "primary"))
-        assert [p.name for p in chain] == ["aot", "lama", "stability"]
+        assert [p.name for p in chain] == ["aot", "lama"]
 
     def test_skips_providers_with_wrong_role(self, registry):
         primary = _make_named_provider(DetectorProvider, "rtdetr-comic", PipelineStage.DETECT)
@@ -339,13 +338,13 @@ class TestIterRoleChain:
         assert [p.name for p in chain] == ["ctd-segmenter"]
 
     def test_unknown_active_provider_still_yields_fallback_siblings(self, registry):
-        rtdetr = _make_named_provider(DetectorProvider, "rtdetr-comic", PipelineStage.DETECT)
-        gv = _make_named_provider(DetectorProvider, "google-vision", PipelineStage.DETECT)
-        registry.register(rtdetr); registry.register(gv)
-        registry._active[PipelineStage.DETECT] = "nonexistent"
-        chain = list(registry.iter_role_chain(PipelineStage.DETECT, "primary"))
+        aot = _make_named_provider(InpainterProvider, "aot", PipelineStage.INPAINT)
+        lama = _make_named_provider(InpainterProvider, "lama", PipelineStage.INPAINT)
+        registry.register(aot); registry.register(lama)
+        registry._active[PipelineStage.INPAINT] = "nonexistent"
+        chain = list(registry.iter_role_chain(PipelineStage.INPAINT, "primary"))
         # Active is unknown → skipped; remaining items in FALLBACK_ORDER yielded in order.
-        assert [p.name for p in chain] == ["rtdetr-comic", "google-vision"]
+        assert [p.name for p in chain] == ["aot", "lama"]
 
     def test_active_provider_with_non_matching_role_is_skipped(self, registry):
         # Reproduces the production case: active is the primary detector,
@@ -511,23 +510,6 @@ class TestPreloadWithFallbackAllFail:
 
 class TestPreloadWithFallbackEligibility:
     @pytest.mark.asyncio
-    async def test_stability_inpainter_is_skipped_silently(
-        self, registry_with_bus, capturing_bus
-    ):
-        from neko.providers.inpainting.stability import StabilityInpainter
-        aot = _make_named_provider(InpainterProvider, "aot", PipelineStage.INPAINT)
-        stab = StabilityInpainter()
-        registry_with_bus.register(aot)
-        registry_with_bus.register(stab)
-        registry_with_bus._active[PipelineStage.INPAINT] = "aot"
-
-        result = await registry_with_bus.preload_with_fallback(PipelineStage.INPAINT, "primary")
-        assert result is aot
-        # Stability is never attempted → no error event for it.
-        for evt_type, payload in capturing_bus.events:
-            assert payload.get("provider") != "stability"
-
-    @pytest.mark.asyncio
     async def test_deepl_without_api_key_is_skipped(
         self, registry_with_bus, capturing_bus
     ):
@@ -545,20 +527,3 @@ class TestPreloadWithFallbackEligibility:
         for evt_type, payload in capturing_bus.events:
             if evt_type == "model_load_error":
                 assert payload["provider"] != "deepl"
-
-    @pytest.mark.asyncio
-    async def test_google_vision_detector_is_skipped_silently(
-        self, registry_with_bus, capturing_bus
-    ):
-        from neko.providers.detection.google_vision import GoogleVisionDetector
-        rtdetr = _make_named_provider(DetectorProvider, "rtdetr-comic", PipelineStage.DETECT)
-        gv = GoogleVisionDetector()
-        registry_with_bus.register(rtdetr)
-        registry_with_bus.register(gv)
-        registry_with_bus._active[PipelineStage.DETECT] = "rtdetr-comic"
-
-        result = await registry_with_bus.preload_with_fallback(PipelineStage.DETECT, "primary")
-        assert result is rtdetr
-        # Google Vision is never attempted → no error event for it.
-        for evt_type, payload in capturing_bus.events:
-            assert payload.get("provider") != "google-vision"

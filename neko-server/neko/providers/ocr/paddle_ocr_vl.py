@@ -99,6 +99,7 @@ class PaddleOCRVLProvider(OCRProvider):
     HF_REPO_MODEL = "PaddlePaddle/PaddleOCR-VL-1.5-GGUF"
     HF_FILE_MODEL = "PaddleOCR-VL-1.5.gguf"
     HF_FILE_MMPROJ = "PaddleOCR-VL-1.5-mmproj.gguf"
+    HF_REPOS = [HF_REPO_MODEL]
 
     PROMPT = "OCR:"
     MAX_TOKENS = 512

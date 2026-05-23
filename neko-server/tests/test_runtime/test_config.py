@@ -51,8 +51,6 @@ class TestServerConfigDefaults:
     def test_default_api_keys_are_none(self):
         config = ServerConfig()
         assert config.deepl_api_key is None
-        assert config.google_vision_api_key is None
-        assert config.stability_api_key is None
         assert config.neko_auth_token is None
 
     def test_default_config_path_is_none(self):
@@ -65,16 +63,6 @@ class TestServerConfigFromEnv:
         monkeypatch.setenv("DEEPL_API_KEY", "test-deepl-key")
         config = ServerConfig()
         assert config.deepl_api_key == "test-deepl-key"
-
-    def test_reads_google_vision_api_key_from_env(self, monkeypatch):
-        monkeypatch.setenv("GOOGLE_VISION_API_KEY", "gv-key-123")
-        config = ServerConfig()
-        assert config.google_vision_api_key == "gv-key-123"
-
-    def test_reads_stability_api_key_from_env(self, monkeypatch):
-        monkeypatch.setenv("STABILITY_API_KEY", "stab-key")
-        config = ServerConfig()
-        assert config.stability_api_key == "stab-key"
 
     def test_reads_neko_auth_token_from_env(self, monkeypatch):
         monkeypatch.setenv("NEKO_AUTH_TOKEN", "secret-token")
