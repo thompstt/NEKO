@@ -149,3 +149,43 @@ class TestGoogleTranslate:
             await p.translate([_make_text("hello")])
 
         assert captured[0] == {"key": "my-secret-key"}
+
+
+@pytest.mark.asyncio
+async def test_progress_emits_per_batch_fractions(monkeypatch):
+    from neko.providers.translation.google_translate import GoogleTranslator
+    from neko.core.models import RecognizedText, TextRegion
+    from neko.core.enums import BlockType, RegionType
+
+    p = GoogleTranslator(api_key="abc")
+    p._loaded = True
+
+    monkeypatch.setattr(GoogleTranslator, "BATCH_SIZE", 2)
+
+    region = TextRegion(
+        bounding_box=(0.0, 0.0, 10.0, 10.0),
+        region_type=RegionType.BUBBLE,
+        block_type=BlockType.TEXT,
+        confidence=1.0,
+    )
+    texts = [RecognizedText(region=region, text=f"t{i}", confidence=1.0) for i in range(5)]
+
+    async def _fake_post(self_client, url, params=None, json=None):
+        n = len(json["q"])
+        class R:
+            status_code = 200
+            def json(self_r):
+                return {"data": {"translations": [{"translatedText": "x"} for _ in range(n)]}}
+        return R()
+
+    monkeypatch.setattr("httpx.AsyncClient.post", _fake_post)
+
+    events: list[tuple[float, str]] = []
+    await p.translate(texts, progress=lambda f, m: events.append((f, m)))
+
+    fractions = [round(f, 6) for f, _ in events]
+    assert len(events) == 3
+    assert fractions[-1] == 1.0
+    assert fractions == sorted(fractions)
+    for i, (frac, msg) in enumerate(events):
+        assert msg == f"translating batch {i + 1} of 3"
