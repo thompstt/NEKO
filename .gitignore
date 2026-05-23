@@ -40,6 +40,7 @@ ENV/
 # Xcode / Swift
 xcuserdata/
 *.xcuserstate
+**/xcshareddata/WorkspaceSettings.xcsettings
 DerivedData/
 .build/
 .swiftpm/
