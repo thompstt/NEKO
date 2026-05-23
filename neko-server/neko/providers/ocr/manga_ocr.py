@@ -176,6 +176,9 @@ class MangaOcrProvider(OCRProvider):
                 text = ""
 
             async with phase("postprocess"):
+                # manga-ocr doesn't expose per-token logprobs; report 1.0 when we
+                # produced text and 0.0 when we couldn't. Downstream consumers
+                # treat anything > 0 as "trustworthy."
                 confidence = 1.0 if text else 0.0
                 results.append(RecognizedText(region=region, text=text, confidence=confidence))
 
