@@ -225,3 +225,44 @@ class TestDeepLTranslate:
 
         assert called["n"] == 0
         assert [t.translated_text for t in out] == ["", ""]
+
+
+@pytest.mark.asyncio
+async def test_progress_emits_per_batch_fractions(monkeypatch):
+    from neko.providers.translation.deepl import DeepLTranslator
+    from neko.core.models import RecognizedText, TextRegion
+    from neko.core.enums import BlockType, RegionType
+
+    p = DeepLTranslator(api_key="abc:fx")
+    p._loaded = True
+
+    # Force BATCH_SIZE=2 so 5 texts → 3 batches.
+    monkeypatch.setattr(DeepLTranslator, "BATCH_SIZE", 2)
+
+    region = TextRegion(
+        bounding_box=(0.0, 0.0, 10.0, 10.0),
+        region_type=RegionType.BUBBLE,
+        block_type=BlockType.TEXT,
+        confidence=1.0,
+    )
+    texts = [RecognizedText(region=region, text=f"t{i}", confidence=1.0) for i in range(5)]
+
+    async def _fake_post(self_client, url, headers=None, json=None):
+        n = len(json["text"])
+        class R:
+            status_code = 200
+            def json(self_r):
+                return {"translations": [{"text": "x"} for _ in range(n)]}
+        return R()
+
+    monkeypatch.setattr("httpx.AsyncClient.post", _fake_post)
+
+    events: list[tuple[float, str]] = []
+    await p.translate(texts, progress=lambda f, m: events.append((f, m)))
+
+    fractions = [round(f, 6) for f, _ in events]
+    assert len(events) == 3  # 3 batches
+    assert fractions[-1] == 1.0
+    assert fractions == sorted(fractions)
+    for i, (frac, msg) in enumerate(events):
+        assert msg == f"translating batch {i + 1} of 3"
