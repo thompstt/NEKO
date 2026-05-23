@@ -107,3 +107,45 @@ class TestNekoRendererRender:
         cx, cy = xs.mean(), ys.mean()
         assert abs(cx - 200) < 25, f"centroid x={cx} off from 200"
         assert abs(cy - 100) < 25, f"centroid y={cy} off from 100"
+
+
+@pytest.mark.asyncio
+async def test_progress_emits_per_translation_fractions():
+    import io as _io
+    from PIL import Image
+    from neko.providers.rendering.neko_renderer import NekoRenderer
+    from neko.core.models import RecognizedText, TextRegion, TranslatedText
+    from neko.core.enums import BlockType, RegionType
+
+    r = NekoRenderer()
+    await r.load()
+
+    img = Image.new("RGB", (400, 300), "white")
+    buf = _io.BytesIO(); img.save(buf, format="PNG")
+
+    def _t(i):
+        region = TextRegion(
+            bounding_box=(10.0 + i * 80, 10.0, 80.0 + i * 80, 80.0),
+            region_type=RegionType.BUBBLE,
+            block_type=BlockType.TEXT,
+            confidence=1.0,
+        )
+        return TranslatedText(
+            original=RecognizedText(region=region, text="ja", confidence=1.0),
+            translated_text=f"hi{i}",
+        )
+
+    translations = [_t(i) for i in range(3)]
+    events: list[tuple[float, str]] = []
+
+    await r.render(
+        buf.getvalue(), translations,
+        progress=lambda f, m: events.append((f, m)),
+    )
+
+    fractions = [round(f, 6) for f, _ in events]
+    assert fractions[-1] == 1.0
+    assert fractions == sorted(fractions)
+    assert len(events) == 3
+    for i, (frac, msg) in enumerate(events):
+        assert msg == f"rendering text {i + 1} of 3"

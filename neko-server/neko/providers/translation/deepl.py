@@ -46,7 +46,12 @@ class DeepLTranslator(TranslatorProvider):
     def _endpoint(self) -> str:
         return self.FREE_URL if self._api_key.endswith(":fx") else self.PRO_URL
 
-    async def translate(self, texts: list[RecognizedText]) -> list[TranslatedText]:
+    async def translate(
+        self,
+        texts: list[RecognizedText],
+        *,
+        progress=None,
+    ) -> list[TranslatedText]:
         if not self._loaded:
             raise RuntimeError("DeepLTranslator.translate() called before load()")
 
@@ -61,6 +66,7 @@ class DeepLTranslator(TranslatorProvider):
             url = self._endpoint()
             headers = {"Authorization": f"DeepL-Auth-Key {self._api_key}"}
             batch_count = 0
+            total_batches = (len(non_empty_indices) + self.BATCH_SIZE - 1) // self.BATCH_SIZE
 
         async with httpx.AsyncClient(timeout=30.0) as client:
             for start in range(0, len(non_empty_indices), self.BATCH_SIZE):
@@ -90,6 +96,8 @@ class DeepLTranslator(TranslatorProvider):
                         )
                     for src_idx, tr in zip(chunk_idx, translations):
                         results[src_idx] = tr.get("text", "")
+                if progress and total_batches:
+                    progress(batch_count / total_batches, f"translating batch {batch_count} of {total_batches}")
 
         async with phase("postprocess"):
             rec = current_recorder()

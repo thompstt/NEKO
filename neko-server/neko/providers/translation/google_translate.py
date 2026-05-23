@@ -52,7 +52,12 @@ class GoogleTranslator(TranslatorProvider):
     def is_loaded(self) -> bool:
         return self._loaded
 
-    async def translate(self, texts: list[RecognizedText]) -> list[TranslatedText]:
+    async def translate(
+        self,
+        texts: list[RecognizedText],
+        *,
+        progress=None,
+    ) -> list[TranslatedText]:
         if not self._loaded:
             raise RuntimeError("GoogleTranslator.translate() called before load()")
 
@@ -65,6 +70,7 @@ class GoogleTranslator(TranslatorProvider):
                 ]
             results: list[str] = [""] * len(texts)
             batch_count = 0
+            total_batches = (len(non_empty_indices) + self.BATCH_SIZE - 1) // self.BATCH_SIZE
 
         async with httpx.AsyncClient(timeout=30.0) as client:
             for start in range(0, len(non_empty_indices), self.BATCH_SIZE):
@@ -97,6 +103,8 @@ class GoogleTranslator(TranslatorProvider):
                         )
                     for src_idx, tr in zip(chunk_idx, translations):
                         results[src_idx] = tr.get("translatedText", "")
+                if progress and total_batches:
+                    progress(batch_count / total_batches, f"translating batch {batch_count} of {total_batches}")
 
         async with phase("postprocess"):
             rec = current_recorder()

@@ -48,6 +48,8 @@ class NekoRenderer(RendererProvider):
         image: bytes,
         translations: list[TranslatedText],
         overrides: list | None = None,
+        *,
+        progress=None,
     ) -> bytes:
         from neko.api.fonts import resolve_font_path
         from neko.core.models import TextOverride
@@ -64,12 +66,15 @@ class NekoRenderer(RendererProvider):
             img = Image.open(io.BytesIO(image)).convert("RGB")
             draw = ImageDraw.Draw(img)
 
+        total = len(translations)
         async with phase("inference"):
             for i, t in enumerate(translations):
                 override = override_map.get(i)
                 text = (override.text if override and override.text is not None
                         else (t.translated_text or "")).strip()
                 if not text:
+                    if progress and total:
+                        progress((i + 1) / total, f"rendering text {i + 1} of {total}")
                     continue
                 region = t.original.region
                 hints = region.font_hints
@@ -151,6 +156,9 @@ class NekoRenderer(RendererProvider):
                         stroke_fill=stroke_fill,
                     )
                     y += fit.line_height
+
+                if progress and total:
+                    progress((i + 1) / total, f"rendering text {i + 1} of {total}")
 
         async with phase("postprocess"):
             buf = io.BytesIO()

@@ -312,7 +312,12 @@ class LaMaProvider(InpainterProvider):
         image: bytes,
         regions: list[TextRegion],
         mask_data: Any = None,
+        *,
+        progress=None,
     ) -> bytes:
+        if progress:
+            progress(0.0, "preparing mask…")
+
         async with phase("preprocess"):
             pil_img = Image.open(io.BytesIO(image)).convert("RGB")
             img_np = np.array(pil_img)
@@ -340,6 +345,8 @@ class LaMaProvider(InpainterProvider):
             if np.count_nonzero(mask_np) == 0:
                 buf = io.BytesIO()
                 pil_img.save(buf, format="PNG")
+                if progress:
+                    progress(1.0, "filling background…")
                 return buf.getvalue()
 
             # --- Stage 1: Close glyph edges (diamond kernel dilation) ---
@@ -377,8 +384,13 @@ class LaMaProvider(InpainterProvider):
 
             remaining = int(np.count_nonzero(mask_np))
 
+        if progress:
+            progress(0.05, "preparing mask…")
+
         # --- LaMa inference on remaining masked pixels ---
         if remaining > 0:
+            if progress:
+                progress(0.5, "filling background…")
             async with phase("inference"), gpu_peak():
                 # Offload sync PyTorch inference so the event loop can still
                 # process cancel POSTs and SSE writes mid-stage.
@@ -388,4 +400,6 @@ class LaMaProvider(InpainterProvider):
             result_img = Image.fromarray(img_np)
             buf = io.BytesIO()
             result_img.save(buf, format="PNG")
+            if progress:
+                progress(1.0, "filling background…")
             return buf.getvalue()

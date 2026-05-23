@@ -338,7 +338,7 @@ async def test_run_all_with_real_providers_completes(tmp_path, sample_image_byte
         )
         return resp
 
-    async def fake_inpaint(self, image: bytes, regions, mask_data=None) -> bytes:
+    async def fake_inpaint(self, image: bytes, regions, mask_data=None, *, progress=None) -> bytes:
         # Bypass size guard — just return the image unchanged.
         return image
 

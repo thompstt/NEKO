@@ -326,20 +326,31 @@ class PaddleOCRVLProvider(OCRProvider):
                 return "", 0.0
             return text, _mean_token_prob(choice.get("logprobs"))
 
-    async def recognize(self, image: bytes, regions: list[TextRegion]) -> list[RecognizedText]:
+    async def recognize(
+        self,
+        image: bytes,
+        regions: list[TextRegion],
+        *,
+        progress=None,
+    ) -> list[RecognizedText]:
         pil_img = Image.open(io.BytesIO(image)).convert("RGB")
         img_w, img_h = pil_img.size
 
+        total = len(regions)
         regions_processed = 0
         results: list[RecognizedText] = []
-        for region in regions:
+        for i, region in enumerate(regions):
             if not self._should_ocr(region):
                 results.append(RecognizedText(region=region, text="", confidence=0.0))
+                if progress and total:
+                    progress((i + 1) / total, f"reading text {i + 1} of {total}")
                 continue
 
             crop = self._crop_with_padding(pil_img, region, img_w, img_h)
             if min(crop.size) < self.MIN_CROP_PX:
                 results.append(RecognizedText(region=region, text="", confidence=0.0))
+                if progress and total:
+                    progress((i + 1) / total, f"reading text {i + 1} of {total}")
                 continue
 
             try:
@@ -350,6 +361,9 @@ class PaddleOCRVLProvider(OCRProvider):
                 text, conf = "", 0.0
 
             results.append(RecognizedText(region=region, text=text, confidence=conf))
+
+            if progress and total:
+                progress((i + 1) / total, f"reading text {i + 1} of {total}")
 
         rec = current_recorder()
         if rec is not None:

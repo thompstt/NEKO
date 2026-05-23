@@ -46,7 +46,10 @@ class MockOCR(OCRProvider):
     @property
     def is_loaded(self) -> bool:
         return self._loaded
-    async def recognize(self, image: bytes, regions: list[TextRegion]) -> list[RecognizedText]:
+    async def recognize(
+        self, image: bytes, regions: list[TextRegion],
+        *, progress=None,
+    ) -> list[RecognizedText]:
         return [RecognizedText(region=r, text="こんにちは", confidence=0.9) for r in regions]
 
 
@@ -63,7 +66,10 @@ class MockTranslator(TranslatorProvider):
     @property
     def is_loaded(self) -> bool:
         return self._loaded
-    async def translate(self, texts: list[RecognizedText]) -> list[TranslatedText]:
+    async def translate(
+        self, texts: list[RecognizedText],
+        *, progress=None,
+    ) -> list[TranslatedText]:
         return [TranslatedText(original=t, translated_text="Hello") for t in texts]
 
 
@@ -80,7 +86,10 @@ class MockInpainter(InpainterProvider):
     @property
     def is_loaded(self) -> bool:
         return self._loaded
-    async def inpaint(self, image: bytes, regions: list[TextRegion], mask_data=None) -> bytes:
+    async def inpaint(
+        self, image: bytes, regions: list[TextRegion], mask_data=None,
+        *, progress=None,
+    ) -> bytes:
         return image
 
 
@@ -102,6 +111,7 @@ class MockRenderer(RendererProvider):
         image: bytes,
         translations: list[TranslatedText],
         overrides: list | None = None,
+        *, progress=None,
     ) -> bytes:
         return image
 
