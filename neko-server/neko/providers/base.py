@@ -66,19 +66,43 @@ class FontDetectorProvider(BaseProvider):
 
 class OCRProvider(BaseProvider):
     @abstractmethod
-    async def recognize(self, image: bytes, regions: list[TextRegion]) -> list[RecognizedText]: ...
+    async def recognize(
+        self,
+        image: bytes,
+        regions: list[TextRegion],
+        *,
+        progress: ProgressCallback | None = None,
+    ) -> list[RecognizedText]: ...
 
 
 class TranslatorProvider(BaseProvider):
     @abstractmethod
-    async def translate(self, texts: list[RecognizedText]) -> list[TranslatedText]: ...
+    async def translate(
+        self,
+        texts: list[RecognizedText],
+        *,
+        progress: ProgressCallback | None = None,
+    ) -> list[TranslatedText]: ...
 
 
 class InpainterProvider(BaseProvider):
     @abstractmethod
-    async def inpaint(self, image: bytes, regions: list[TextRegion], mask_data: Any = None) -> bytes: ...
+    async def inpaint(
+        self,
+        image: bytes,
+        regions: list[TextRegion],
+        mask_data: Any = None,
+        *,
+        progress: ProgressCallback | None = None,
+    ) -> bytes: ...
 
 
 class RendererProvider(BaseProvider):
     @abstractmethod
-    async def render(self, image: bytes, translations: list[TranslatedText]) -> bytes: ...
+    async def render(
+        self,
+        image: bytes,
+        translations: list[TranslatedText],
+        *,
+        progress: ProgressCallback | None = None,
+    ) -> bytes: ...
