@@ -4,6 +4,7 @@
  * sticky notes.
  *
  * Click → navigate to the workspace for that page.
+ * Hover → optional ✕ affordance when `onDelete` is provided.
  */
 
 import { Link } from "react-router";
@@ -15,18 +16,31 @@ import { STAGE_DEFS } from "../../util/stageDef";
 
 interface Props {
   pageId: string;
-  pageNumber: number;          // page number in the chapter (1-indexed)
+  pageNumber: number;
   completedStages: PipelineStage[];
-  current?: boolean;            // open in the workspace right now
-  flagged?: boolean;            // "review me" sticky
-  inReview?: boolean;           // someone has it open in review mode
+  current?: boolean;
+  flagged?: boolean;
+  inReview?: boolean;
+  /** When provided, a hover ✕ appears that fires this callback. */
+  onDelete?: (pageId: string, pageNumber: number) => void;
 }
 
-export default function PageTile({ pageId, pageNumber, completedStages, current, flagged, inReview }: Props) {
+export default function PageTile({
+  pageId,
+  pageNumber,
+  completedStages,
+  current,
+  flagged,
+  inReview,
+  onDelete,
+}: Props) {
   const isDone = completedStages.length === STAGE_DEFS.length;
 
   return (
-    <Link to={`/workspace/${pageId}`} className="flex flex-col gap-2 cursor-pointer relative text-ink no-underline">
+    <Link
+      to={`/workspace/${pageId}`}
+      className="group flex flex-col gap-2 cursor-pointer relative text-ink no-underline"
+    >
       <div
         className="relative"
         style={{
@@ -35,11 +49,9 @@ export default function PageTile({ pageId, pageNumber, completedStages, current,
           borderRadius: current ? 3 : 0,
         }}
       >
-        {/* the page itself */}
         <div className="aspect-[2/3] bg-page shadow-cover relative overflow-hidden rounded-[2px]">
           <PageThumb pageId={pageId} alt={`page ${pageNumber}`} />
 
-          {/* hanko "完" stamp on done pages */}
           {isDone && (
             <div className="absolute bottom-2 right-2">
               <HankoStamp glyph="完" size={30} tilt={-5} />
@@ -57,6 +69,21 @@ export default function PageTile({ pageId, pageNumber, completedStages, current,
             <span className="absolute bottom-2 left-2 bg-ink text-page font-serif italic text-[9px] px-1.5 py-[3px]">
               in review
             </span>
+          )}
+
+          {onDelete && (
+            <button
+              type="button"
+              aria-label={`Delete page ${pageNumber}`}
+              onClick={(e) => {
+                e.preventDefault();
+                e.stopPropagation();
+                onDelete(pageId, pageNumber);
+              }}
+              className="absolute top-1.5 right-1.5 w-6 h-6 rounded-full bg-paper/90 border border-ink-3/30 flex items-center justify-center font-serif text-ink-2 text-[14px] leading-none cursor-pointer opacity-0 group-hover:opacity-100 hover:bg-hanko hover:text-page hover:border-hanko transition-opacity"
+            >
+              ×
+            </button>
           )}
         </div>
 
