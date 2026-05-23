@@ -280,6 +280,26 @@ class TestRecognize:
         assert results[2].text == ""    # non-TEXT block stays skipped
         assert results[3].text == "hi"
 
+    @pytest.mark.asyncio
+    async def test_progress_emits_per_region_fractions(self):
+        p = _make_loaded_provider(canned_text="hi")
+        image = _png_bytes()
+        regions = [_region(x0=10.0 + i * 100, x1=90.0 + i * 100) for i in range(3)]
+        events: list[tuple[float, str]] = []
+
+        await p.recognize(
+            image, regions,
+            progress=lambda f, m: events.append((f, m)),
+        )
+
+        fractions = [round(f, 6) for f, _ in events]
+        # Should hit each n/3 checkpoint at least once, ending at 1.0.
+        assert fractions[-1] == 1.0
+        assert fractions == sorted(fractions)
+        assert len(events) == 3
+        for i, (frac, msg) in enumerate(events):
+            assert msg == f"reading text {i + 1} of 3"
+
 
 # ---------------------------------------------------------------------------
 # unload()

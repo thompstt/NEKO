@@ -138,15 +138,24 @@ class MangaOcrProvider(OCRProvider):
         # collapse is safe in practice.
         return text.replace(" ", "").strip()
 
-    async def recognize(self, image: bytes, regions: list[TextRegion]) -> list[RecognizedText]:
+    async def recognize(
+        self,
+        image: bytes,
+        regions: list[TextRegion],
+        *,
+        progress=None,
+    ) -> list[RecognizedText]:
         pil_img = Image.open(io.BytesIO(image)).convert("RGB")
         img_w, img_h = pil_img.size
 
+        total = len(regions)
         regions_processed = 0
         results: list[RecognizedText] = []
-        for region in regions:
+        for i, region in enumerate(regions):
             if not self._should_ocr(region):
                 results.append(RecognizedText(region=region, text="", confidence=0.0))
+                if progress and total:
+                    progress((i + 1) / total, f"reading text {i + 1} of {total}")
                 continue
 
             async with phase("preprocess"):
@@ -154,6 +163,8 @@ class MangaOcrProvider(OCRProvider):
                 too_small = min(crop.size) < self.MIN_CROP_PX
             if too_small:
                 results.append(RecognizedText(region=region, text="", confidence=0.0))
+                if progress and total:
+                    progress((i + 1) / total, f"reading text {i + 1} of {total}")
                 continue
 
             try:
@@ -165,11 +176,11 @@ class MangaOcrProvider(OCRProvider):
                 text = ""
 
             async with phase("postprocess"):
-                # manga-ocr doesn't expose per-token logprobs; report 1.0 when we
-                # produced text and 0.0 when we couldn't. Downstream consumers
-                # treat anything > 0 as "trustworthy."
                 confidence = 1.0 if text else 0.0
                 results.append(RecognizedText(region=region, text=text, confidence=confidence))
+
+            if progress and total:
+                progress((i + 1) / total, f"reading text {i + 1} of {total}")
 
         rec = current_recorder()
         if rec is not None:
