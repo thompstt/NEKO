@@ -18,6 +18,13 @@ import PipelineStamps from "../components/shared/PipelineStamps";
 import InkButton from "../components/shared/InkButton";
 import PageTile from "../components/library/PageTile";
 import ExportDialog from "../components/overlays/ExportDialog";
+import {
+  DeletePageConfirmDialog,
+  EditChapterDialog,
+  DeleteChapterConfirmDialog,
+  type ChapterEditPatch,
+} from "../components/library/LibraryDialogs";
+import { deletePageCascade } from "../util/deletePageCascade";
 
 interface PageDetail extends Page {
   completedStages: PipelineStage[];
@@ -48,6 +55,9 @@ export default function ChapterView() {
   const [pages, setPages] = useState<PageDetail[]>([]);
   const [uploading, setUploading] = useState(false);
   const [exportOpen, setExportOpen] = useState(false);
+  const [editChapterOpen, setEditChapterOpen] = useState(false);
+  const [confirmDeleteChapterOpen, setConfirmDeleteChapterOpen] = useState(false);
+  const [pendingDelete, setPendingDelete] = useState<{ pageId: string; pageNumber: number } | null>(null);
   const fileInputRef = useRef<HTMLInputElement>(null);
 
   const refresh = useCallback(async () => {
@@ -128,6 +138,58 @@ export default function ChapterView() {
     if (first) navigate(`/workspace/${first.serverPageId}`);
   }, [pages, navigate]);
 
+  const handleDeletePage = useCallback(async () => {
+    if (!pendingDelete) return;
+    const target = pages.find((p) => p.serverPageId === pendingDelete.pageId);
+    if (!target) {
+      setPendingDelete(null);
+      return;
+    }
+    try {
+      await deletePageCascade(target);
+      toast(`Deleted page ${pendingDelete.pageNumber}`, "info");
+    } catch (err) {
+      toast(`Delete partially failed: ${(err as Error).message}`, "error");
+    } finally {
+      setPendingDelete(null);
+      await refresh();
+    }
+  }, [pendingDelete, pages, refresh, toast]);
+
+  const handleEditChapter = useCallback(async (patch: ChapterEditPatch) => {
+    if (!chapter) return;
+    const db = await libraryDb();
+    await db.put("chapters", {
+      ...chapter,
+      number: patch.number,
+      title: patch.title,
+      updatedAt: new Date(),
+    });
+    await refresh();
+  }, [chapter, refresh]);
+
+  const handleDeleteChapter = useCallback(async () => {
+    if (!chapter) return;
+    const target = chapter;
+    try {
+      for (const p of pages) {
+        try {
+          await deletePageCascade(p, { skipChapterRewrite: true });
+        } catch (err) {
+          toast(`Failed to delete page ${p.sortOrder + 1}: ${(err as Error).message}`, "error");
+        }
+      }
+      const db = await libraryDb();
+      await db.delete("chapters", target.id);
+      toast(`Deleted chapter ${target.number}`, "info");
+      navigate("/");
+    } catch (err) {
+      toast(`Failed to delete chapter: ${(err as Error).message}`, "error");
+      setConfirmDeleteChapterOpen(false);
+      setEditChapterOpen(false);
+    }
+  }, [chapter, pages, navigate, toast]);
+
   if (!chapter) return null;
 
   const aggregate = new Set<PipelineStage>();
@@ -152,6 +214,9 @@ export default function ChapterView() {
           <>
             <InkButton variant="ghost" small onClick={() => fileInputRef.current?.click()}>
               {uploading ? "Uploading…" : "Upload pages"}
+            </InkButton>
+            <InkButton variant="ghost" small onClick={() => setEditChapterOpen(true)}>
+              Edit chapter
             </InkButton>
             <InkButton
               variant="ghost"
@@ -199,6 +264,7 @@ export default function ChapterView() {
               pageId={p.serverPageId}
               pageNumber={p.sortOrder + 1}
               completedStages={p.completedStages}
+              onDelete={(pageId, pageNumber) => setPendingDelete({ pageId, pageNumber })}
             />
           ))}
           <UploadTile uploading={uploading} onClick={() => fileInputRef.current?.click()} />
@@ -218,6 +284,27 @@ export default function ChapterView() {
         }))}
         defaultDestination={`~/Downloads/${seriesName || "neko"}_ch${String(chapter.number).padStart(2, "0")}`}
         onClose={() => setExportOpen(false)}
+      />
+
+      <DeletePageConfirmDialog
+        open={pendingDelete != null}
+        pageNumber={pendingDelete?.pageNumber ?? null}
+        onClose={() => setPendingDelete(null)}
+        onConfirm={handleDeletePage}
+      />
+      <EditChapterDialog
+        open={editChapterOpen && !confirmDeleteChapterOpen}
+        chapter={chapter}
+        onClose={() => setEditChapterOpen(false)}
+        onSubmit={handleEditChapter}
+        onRequestDelete={() => setConfirmDeleteChapterOpen(true)}
+      />
+      <DeleteChapterConfirmDialog
+        open={confirmDeleteChapterOpen}
+        chapter={chapter}
+        pageCount={pages.length}
+        onClose={() => setConfirmDeleteChapterOpen(false)}
+        onConfirm={handleDeleteChapter}
       />
     </div>
   );
