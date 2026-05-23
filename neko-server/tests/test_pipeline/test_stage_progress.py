@@ -7,10 +7,11 @@ import pytest
 from neko.core.enums import PipelineStage
 from neko.pipeline.stage_progress import (
     StageProgressAggregator,
-    _detect_message,
     stage_progress_config,
 )
 from neko.runtime.event_bus import EventBus
+
+_DETECT_MESSAGE_FN = stage_progress_config(PipelineStage.DETECT, "rtdetr-comic")[1]
 
 
 @pytest.mark.asyncio
@@ -24,7 +25,7 @@ async def test_weighted_aggregation_publishes_sum() -> None:
         run_id="r1",
         weights={"a": 0.5, "b": 0.5},
         event_bus=bus,
-        message_fn=_detect_message,
+        message_fn=_DETECT_MESSAGE_FN,
     ) as agg:
         cb_a = agg.make_provider_callback("a")
         cb_b = agg.make_provider_callback("b")
@@ -52,7 +53,7 @@ async def test_throttle_coalesces_bursts() -> None:
         run_id="r1",
         weights={"a": 1.0},
         event_bus=bus,
-        message_fn=_detect_message,
+        message_fn=_DETECT_MESSAGE_FN,
     ) as agg:
         cb = agg.make_provider_callback("a")
         for i in range(50):
@@ -81,7 +82,7 @@ async def test_renormalize_when_provider_absent() -> None:
         weights={"a": 0.33, "b": 0.33, "c": 0.34},
         present_providers={"a", "b"},  # c is absent
         event_bus=bus,
-        message_fn=_detect_message,
+        message_fn=_DETECT_MESSAGE_FN,
     ) as agg:
         cb_a = agg.make_provider_callback("a")
         cb_b = agg.make_provider_callback("b")
@@ -107,7 +108,7 @@ async def test_message_transitions_from_primary_to_aux() -> None:
         run_id="r1",
         weights={"rtdetr-comic": 0.33, "ctd-segmenter": 0.33, "yuzumarker-font": 0.34},
         event_bus=bus,
-        message_fn=_detect_message,
+        message_fn=_DETECT_MESSAGE_FN,
     ) as agg:
         cb_p = agg.make_provider_callback("rtdetr-comic")
         cb_s = agg.make_provider_callback("ctd-segmenter")
@@ -137,7 +138,7 @@ async def test_mark_provider_done_forces_terminal() -> None:
         run_id="r1",
         weights={"a": 0.5, "b": 0.5},
         event_bus=bus,
-        message_fn=_detect_message,
+        message_fn=_DETECT_MESSAGE_FN,
     ) as agg:
         cb_a = agg.make_provider_callback("a")
         cb_a(1.0, "a-done")
