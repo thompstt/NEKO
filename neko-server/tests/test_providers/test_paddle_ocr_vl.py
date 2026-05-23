@@ -441,3 +441,29 @@ class TestRecognize:
         assert results[1].text == "" and results[1].confidence == 0.0
         assert results[2].text == "third"
         assert any("ocr failed" in r.message.lower() for r in caplog.records)
+
+    @pytest.mark.asyncio
+    async def test_progress_emits_per_region_fractions(self):
+        p = PaddleOCRVLProvider(downloads=None)
+        client = FakeAsyncClient()
+        client.response_payload = {"choices": [{"message": {"content": "hi"}, "logprobs": None}]}
+        p._client = client
+
+        regions = [
+            _region(bbox=(10.0 + i * 100, 10.0, 90.0 + i * 100, 100.0))
+            for i in range(3)
+        ]
+        events: list[tuple[float, str]] = []
+
+        await p.recognize(
+            _png_bytes(400, 300),
+            regions,
+            progress=lambda f, m: events.append((f, m)),
+        )
+
+        fractions = [round(f, 6) for f, _ in events]
+        assert fractions[-1] == 1.0
+        assert fractions == sorted(fractions)
+        assert len(events) == 3
+        for i, (frac, msg) in enumerate(events):
+            assert msg == f"reading text {i + 1} of 3"
