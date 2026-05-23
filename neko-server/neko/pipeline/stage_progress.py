@@ -14,6 +14,7 @@ from neko.runtime.event_bus import EventBus
 
 
 ProviderCallback = Callable[[float, str], None]
+MessageFn = Callable[[dict[str, float], str], str]
 
 THROTTLE_INTERVAL_S: float = 0.1
 
@@ -22,6 +23,41 @@ DETECT_WEIGHTS: dict[str, float] = {
     "ctd-segmenter": 0.33,
     "yuzumarker-font": 0.34,
 }
+
+
+def _detect_message(fractions: dict[str, float], last_message: str) -> str:
+    primary_done = fractions.get("rtdetr-comic", 1.0) >= 1.0 - 1e-9
+    if not primary_done:
+        return "detecting bubbles…"
+    return "segmenting & reading fonts…"
+
+
+def _passthrough(default: str) -> MessageFn:
+    def fn(fractions: dict[str, float], last_message: str) -> str:
+        return last_message or default
+    return fn
+
+
+_NON_DETECT_DEFAULTS: dict[PipelineStage, str] = {
+    PipelineStage.OCR: "reading text…",
+    PipelineStage.TRANSLATE: "translating…",
+    PipelineStage.INPAINT: "filling background…",
+    PipelineStage.RENDER: "rendering…",
+}
+
+
+def stage_progress_config(
+    stage: PipelineStage, primary_name: str,
+) -> tuple[dict[str, float], MessageFn]:
+    """Return (weights, message_fn) for the given stage.
+
+    DETECT uses fixed multi-provider weights and a primary→aux message
+    strategy. Other stages weight the primary at 1.0 and pass through the
+    provider's own message string (falling back to a stage-default).
+    """
+    if stage == PipelineStage.DETECT:
+        return DETECT_WEIGHTS, _detect_message
+    return {primary_name: 1.0}, _passthrough(_NON_DETECT_DEFAULTS[stage])
 
 
 class StageProgressAggregator:
@@ -38,22 +74,22 @@ class StageProgressAggregator:
         page_id: str,
         run_id: str,
         weights: dict[str, float],
+        message_fn: MessageFn,
         event_bus: EventBus,
         present_providers: set[str] | None = None,
     ) -> None:
         self._stage = stage
         self._page_id = page_id
         self._run_id = run_id
-        # Restrict to providers that are actually present, then renormalize.
         if present_providers is None:
             present_providers = set(weights)
         restricted = {p: w for p, w in weights.items() if p in present_providers}
         total = sum(restricted.values())
         if total <= 0:
-            # Edge case: no providers present at all — treat as a no-op publisher.
             self._weights: dict[str, float] = {}
         else:
             self._weights = {p: w / total for p, w in restricted.items()}
+        self._message_fn = message_fn
         self._event_bus = event_bus
         self._fractions: dict[str, float] = {p: 0.0 for p in self._weights}
         self._last_message: str = ""
@@ -86,14 +122,12 @@ class StageProgressAggregator:
         now = time.monotonic()
         terminal = self._aggregate() >= 1.0 - 1e-9
         if terminal or now - self._last_emit_at >= THROTTLE_INTERVAL_S:
-            # Head publish (immediate) — also cancel any pending trailing publish.
             if self._pending_task is not None and not self._pending_task.done():
                 self._pending_task.cancel()
                 self._pending_task = None
             self._last_emit_at = now
             asyncio.create_task(self._publish())
         else:
-            # Schedule (or replace) the trailing publish.
             if self._pending_task is not None and not self._pending_task.done():
                 self._pending_task.cancel()
             delay = THROTTLE_INTERVAL_S - (now - self._last_emit_at)
@@ -112,18 +146,6 @@ class StageProgressAggregator:
             self._weights[p] * self._fractions[p] for p in self._weights
         )))
 
-    def _compute_message(self) -> str:
-        primary_done = self._fractions.get("rtdetr-comic", 1.0) >= 1.0 - 1e-9
-        aux_active = any(
-            0 < self._fractions.get(p, 0.0) < 1.0
-            for p in ("ctd-segmenter", "yuzumarker-font")
-        )
-        if not primary_done:
-            return "detecting bubbles…"
-        if aux_active:
-            return "segmenting & reading fonts…"
-        return "segmenting & reading fonts…"  # tail end before terminal
-
     async def _publish(self) -> None:
         await self._event_bus.publish(
             "stage_progress",
@@ -132,6 +154,6 @@ class StageProgressAggregator:
                 "page_id": self._page_id,
                 "run_id": self._run_id,
                 "progress": self._aggregate(),
-                "message": self._compute_message(),
+                "message": self._message_fn(self._fractions, self._last_message),
             },
         )
