@@ -21,11 +21,11 @@
 
 import { useCallback, useEffect, useState } from "react";
 import { useNavigate, useParams } from "react-router";
-import { useQuery } from "@tanstack/react-query";
+import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { api } from "../api/client";
 import { libraryDb } from "../db/libraryDb";
 import { deletePageCascade } from "../util/deletePageCascade";
-import { DeletePageConfirmDialog } from "../components/library/LibraryDialogs";
+import { DeletePageConfirmDialog, ResetPageConfirmDialog } from "../components/library/LibraryDialogs";
 import { usePipelineStore } from "../stores/pipelineStore";
 import { useWorkspaceStore } from "../stores/workspaceStore";
 import { useEditorStore } from "../stores/editorStore";
@@ -78,8 +78,10 @@ export default function WorkspaceView() {
   const [translationData, setTranslationData] = useState<TranslationResponse | undefined>();
   const [imageSize, setImageSize] = useState<{ width: number; height: number } | null>(null);
   const navigate = useNavigate();
+  const queryClient = useQueryClient();
   const [stripRefreshTick, setStripRefreshTick] = useState(0);
   const [pendingDelete, setPendingDelete] = useState<{ pageId: string; pageNumber: number } | null>(null);
+  const [resetOpen, setResetOpen] = useState(false);
 
   const toast = useToastStore((s) => s.show);
 
@@ -257,6 +259,25 @@ export default function WorkspaceView() {
     }
   }, [pageId, runningStage, toast]);
 
+  const handleResetPage = useCallback(async () => {
+    if (!pageId) return;
+    try {
+      await api.resetArtifacts(pageId);
+    } catch (err) {
+      const status = (err as { status?: number }).status;
+      if (status !== 404) {
+        toast(`Reset failed: ${(err as Error).message}`, "error");
+        setResetOpen(false);
+        return;
+      }
+    }
+    usePipelineStore.getState().reset();
+    useEditorStore.getState().reset();
+    await queryClient.invalidateQueries({ queryKey: ["page", pageId] });
+    setResetOpen(false);
+    toast("Page reset", "info");
+  }, [pageId, queryClient, toast]);
+
   const handleDeletePage = useCallback(async () => {
     if (!pendingDelete) return;
     const targetPageId = pendingDelete.pageId;
@@ -399,6 +420,8 @@ export default function WorkspaceView() {
                 onStageClick={runStage}
                 onRunAll={runAll}
                 onCancel={cancelStage}
+                onReset={() => setResetOpen(true)}
+                canReset={runningStage == null}
               />
               <TranscriptPanel
                 regions={regions}
@@ -417,6 +440,12 @@ export default function WorkspaceView() {
         pageNumber={pendingDelete?.pageNumber ?? null}
         onClose={() => setPendingDelete(null)}
         onConfirm={handleDeletePage}
+      />
+      <ResetPageConfirmDialog
+        open={resetOpen}
+        pageNumber={pageSortOrder + 1}
+        onClose={() => setResetOpen(false)}
+        onConfirm={handleResetPage}
       />
     </div>
   );
