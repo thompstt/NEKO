@@ -13,16 +13,27 @@
 
 import { useEffect, useState, useCallback } from "react";
 import { libraryDb, type Series } from "../db/libraryDb";
+import { api } from "../api/client";
 import DeskHeader from "../components/shared/DeskHeader";
 import InkButton from "../components/shared/InkButton";
 import SeriesShelf from "../components/library/SeriesShelf";
-import { CreateSeriesDialog, CreateChapterDialog } from "../components/library/LibraryDialogs";
+import {
+  CreateSeriesDialog,
+  CreateChapterDialog,
+  EditSeriesDialog,
+  DeleteSeriesConfirmDialog,
+  type SeriesEditPatch,
+} from "../components/library/LibraryDialogs";
+import { useToastStore } from "../stores/toastStore";
 
 export default function LibraryView() {
   const [series, setSeries] = useState<Series[]>([]);
   const [showNewSeries, setShowNewSeries] = useState(false);
   const [pendingChapterSeriesId, setPendingChapterSeriesId] = useState<string | null>(null);
+  const [editingSeries, setEditingSeries] = useState<Series | null>(null);
+  const [deletingSeries, setDeletingSeries] = useState<Series | null>(null);
   const [refreshKey, setRefreshKey] = useState(0);
+  const toast = useToastStore((s) => s.show);
 
   const refresh = useCallback(() => setRefreshKey((k) => k + 1), []);
 
@@ -50,6 +61,51 @@ export default function LibraryView() {
     };
     await db.put("series", s);
     refresh();
+  };
+
+  const handleEditSeries = async (patch: SeriesEditPatch) => {
+    if (!editingSeries) return;
+    const db = await libraryDb();
+    const updated: Series = {
+      ...editingSeries,
+      name: patch.name,
+      author: patch.author,
+      notes: patch.notes,
+      sourceLanguage: patch.sourceLanguage,
+      targetLanguage: patch.targetLanguage,
+      updatedAt: new Date(),
+    };
+    await db.put("series", updated);
+    setEditingSeries(null);
+    refresh();
+  };
+
+  // Cascade-delete: server-side page sessions first (best effort, individual
+  // 404s ignored), then local pages, chapters, and finally the series row.
+  const handleDeleteSeries = async () => {
+    if (!deletingSeries) return;
+    const target = deletingSeries;
+    const db = await libraryDb();
+    try {
+      const chapters = await db.getAllFromIndex("chapters", "by-series", target.id);
+      for (const ch of chapters) {
+        const pages = await db.getAllFromIndex("pages", "by-chapter", ch.id);
+        for (const p of pages) {
+          try { await api.deletePage(p.serverPageId); }
+          catch { /* server-side session may already be gone — ignore */ }
+          await db.delete("pages", p.id);
+        }
+        await db.delete("chapters", ch.id);
+      }
+      await db.delete("series", target.id);
+      toast(`Deleted “${target.name}”`, "info");
+    } catch (err) {
+      toast(`Failed to delete series: ${(err as Error).message}`, "error");
+    } finally {
+      setDeletingSeries(null);
+      setEditingSeries(null);
+      refresh();
+    }
   };
 
   const handleCreateChapter = async (number: number, title?: string) => {
@@ -103,7 +159,13 @@ export default function LibraryView() {
 
         <div className="flex flex-col gap-9 mt-7">
           {series.map((s) => (
-            <SeriesShelf key={s.id} series={s} onAddChapter={setPendingChapterSeriesId} />
+            <SeriesShelf
+              key={s.id}
+              series={s}
+              onAddChapter={setPendingChapterSeriesId}
+              onEditSeries={setEditingSeries}
+              refreshTick={refreshKey}
+            />
           ))}
         </div>
       </main>
@@ -117,6 +179,19 @@ export default function LibraryView() {
         open={!!pendingChapterSeriesId}
         onClose={() => setPendingChapterSeriesId(null)}
         onSubmit={handleCreateChapter}
+      />
+      <EditSeriesDialog
+        open={!!editingSeries && !deletingSeries}
+        series={editingSeries}
+        onClose={() => setEditingSeries(null)}
+        onSubmit={handleEditSeries}
+        onRequestDelete={() => setDeletingSeries(editingSeries)}
+      />
+      <DeleteSeriesConfirmDialog
+        open={!!deletingSeries}
+        series={deletingSeries}
+        onClose={() => setDeletingSeries(null)}
+        onConfirm={handleDeleteSeries}
       />
     </div>
   );

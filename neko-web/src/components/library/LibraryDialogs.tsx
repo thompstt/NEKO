@@ -1,9 +1,18 @@
 import { useEffect, useState } from "react";
 import InkButton from "../shared/InkButton";
+import type { Series } from "../../db/libraryDb";
 
 interface DialogProps {
   open: boolean;
   onClose: () => void;
+}
+
+export interface SeriesEditPatch {
+  name: string;
+  author?: string;
+  notes?: string;
+  sourceLanguage: string;
+  targetLanguage: string;
 }
 
 function DialogShell({ open, onClose, children }: DialogProps & { children: React.ReactNode }) {
@@ -64,6 +73,135 @@ export function CreateSeriesDialog({
         </InkButton>
         <InkButton variant="primary" small onClick={handleSubmit}>
           create
+        </InkButton>
+      </div>
+    </DialogShell>
+  );
+}
+
+export function EditSeriesDialog({
+  open,
+  series,
+  onClose,
+  onSubmit,
+  onRequestDelete,
+}: DialogProps & {
+  series: Series | null;
+  onSubmit: (patch: SeriesEditPatch) => void;
+  onRequestDelete: () => void;
+}) {
+  const [name, setName] = useState("");
+  const [author, setAuthor] = useState("");
+  const [notes, setNotes] = useState("");
+  const [sourceLanguage, setSourceLanguage] = useState("ja");
+  const [targetLanguage, setTargetLanguage] = useState("en");
+
+  // Reseed local state when the target series changes or the dialog reopens.
+  useEffect(() => {
+    if (!open || !series) return;
+    setName(series.name);
+    setAuthor(series.author ?? "");
+    setNotes(series.notes ?? "");
+    setSourceLanguage(series.sourceLanguage);
+    setTargetLanguage(series.targetLanguage);
+  }, [open, series]);
+
+  if (!series) return null;
+
+  const handleSubmit = () => {
+    if (!name.trim()) return;
+    onSubmit({
+      name: name.trim(),
+      author: author.trim() || undefined,
+      notes: notes.trim() || undefined,
+      sourceLanguage: sourceLanguage.trim() || "ja",
+      targetLanguage: targetLanguage.trim() || "en",
+    });
+    onClose();
+  };
+
+  return (
+    <DialogShell open={open} onClose={onClose}>
+      <h2 className="mb-1 font-serif text-[20px] font-semibold text-ink">Edit series</h2>
+      <p className="mb-5 font-serif italic text-[12px] text-ink-3">Update title, author, and translation languages.</p>
+      <input
+        className={inputClass}
+        placeholder="Series name"
+        value={name}
+        onChange={(e) => setName(e.target.value)}
+        autoFocus
+      />
+      <input
+        className={inputClass}
+        placeholder="Author (optional)"
+        value={author}
+        onChange={(e) => setAuthor(e.target.value)}
+      />
+      <textarea
+        className={`${inputClass} resize-none font-serif`}
+        rows={3}
+        placeholder="Notes (optional)"
+        value={notes}
+        onChange={(e) => setNotes(e.target.value)}
+      />
+      <div className="grid grid-cols-2 gap-2">
+        <input
+          className={inputClass}
+          placeholder="Source language (e.g. ja)"
+          value={sourceLanguage}
+          onChange={(e) => setSourceLanguage(e.target.value)}
+        />
+        <input
+          className={inputClass}
+          placeholder="Target language (e.g. en)"
+          value={targetLanguage}
+          onChange={(e) => setTargetLanguage(e.target.value)}
+        />
+      </div>
+      <div className="flex justify-between items-center mt-4">
+        <button
+          type="button"
+          onClick={onRequestDelete}
+          className="bg-transparent border-0 font-serif italic text-[12px] text-hanko-dk hover:text-hanko cursor-pointer"
+        >
+          Delete series…
+        </button>
+        <div className="flex gap-2">
+          <InkButton variant="ghost" small onClick={onClose}>
+            cancel
+          </InkButton>
+          <InkButton variant="primary" small onClick={handleSubmit}>
+            save
+          </InkButton>
+        </div>
+      </div>
+    </DialogShell>
+  );
+}
+
+export function DeleteSeriesConfirmDialog({
+  open,
+  series,
+  onClose,
+  onConfirm,
+}: DialogProps & {
+  series: Series | null;
+  onConfirm: () => void;
+}) {
+  if (!series) return null;
+  return (
+    <DialogShell open={open} onClose={onClose}>
+      <h2 className="mb-1 font-serif text-[20px] font-semibold text-ink">Delete series?</h2>
+      <p className="mb-5 font-serif italic text-[13px] text-ink-2 leading-relaxed">
+        “{series.name}” and all of its chapters and pages will be permanently
+        deleted from your library and the server. This cannot be undone.
+      </p>
+      <div className="flex justify-end gap-2">
+        <InkButton variant="ghost" small onClick={onClose}>
+          cancel
+        </InkButton>
+        <InkButton variant="hanko" small onClick={onConfirm}>
+          delete
         </InkButton>
       </div>
     </DialogShell>

@@ -14,9 +14,12 @@ import ChapterCover from "./ChapterCover";
 interface Props {
   series: Series;
   onAddChapter: (seriesId: string) => void;
+  onEditSeries: (series: Series) => void;
+  /** Bump this to force a re-fetch of chapters/aggregates (e.g. after creating a chapter). */
+  refreshTick?: number;
 }
 
-export default function SeriesShelf({ series, onAddChapter }: Props) {
+export default function SeriesShelf({ series, onAddChapter, onEditSeries, refreshTick = 0 }: Props) {
   const [chapters, setChapters] = useState<Chapter[]>([]);
   /** chapterId -> { pageCount, completedStages, firstPageId } */
   const [aggregates, setAggregates] = useState<Record<string, { pageCount: number; completedStages: PipelineStage[]; firstPageId?: string }>>({});
@@ -52,7 +55,7 @@ export default function SeriesShelf({ series, onAddChapter }: Props) {
       if (!cancelled) setAggregates(out);
     })();
     return () => { cancelled = true; };
-  }, [series.id]);
+  }, [series.id, refreshTick]);
 
   return (
     <section>
@@ -68,7 +71,10 @@ export default function SeriesShelf({ series, onAddChapter }: Props) {
           <span className="font-sans text-[10px] tracking-[0.14em] uppercase text-ink-3">
             {chapters.length} chapter{chapters.length === 1 ? "" : "s"}
           </span>
-          <button className="bg-transparent border-0 text-ink-3 font-serif italic text-[12px] cursor-pointer hover:text-ink">
+          <button
+            onClick={() => onEditSeries(series)}
+            className="bg-transparent border-0 text-ink-3 font-serif italic text-[12px] cursor-pointer hover:text-ink"
+          >
             edit series
           </button>
         </div>
