@@ -934,7 +934,7 @@ async def test_run_stage_ocr_publishes_per_region_progress(
     messages = [e["message"] for e in events]
     assert any(abs(f - 0.5) < 1e-6 for f in fractions), events
     assert any(abs(f - 1.0) < 1e-6 for f in fractions), events
-    assert "reading text 1 of 2" in messages or "reading text 2 of 2" in messages, messages
+    assert "reading text 1 of 2" in messages, messages
     assert "reading text 2 of 2" in messages, messages
 
 
@@ -950,8 +950,12 @@ async def test_run_stage_inpaint_publishes_phase_checkpoints(
     async def _emit(self, image, regions, mask_data=None, *, progress=None):
         if progress:
             progress(0.0, "preparing mask…")
+            # Yield so the head publish task gets a chance to run before
+            # the terminal emit overwrites the aggregator's fraction state.
             await asyncio.sleep(0)
             progress(0.5, "filling background…")
+            # Yield so the head publish task gets a chance to run before
+            # the terminal emit overwrites the aggregator's fraction state.
             await asyncio.sleep(0)
             progress(1.0, "filling background…")
         return image
@@ -980,6 +984,7 @@ async def test_run_stage_inpaint_publishes_phase_checkpoints(
 
     messages = [e["message"] for e in events]
     fractions = [e["progress"] for e in events]
+    assert "preparing mask…" in messages, messages
     assert "filling background…" in messages, messages
     assert any(abs(f - 1.0) < 1e-6 for f in fractions), events
 
