@@ -20,10 +20,12 @@
  */
 
 import { useCallback, useEffect, useState } from "react";
-import { useParams } from "react-router";
-import { useQuery } from "@tanstack/react-query";
+import { useNavigate, useParams } from "react-router";
+import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { api } from "../api/client";
 import { libraryDb } from "../db/libraryDb";
+import { deletePageCascade } from "../util/deletePageCascade";
+import { DeletePageConfirmDialog, ResetPageConfirmDialog } from "../components/library/LibraryDialogs";
 import { usePipelineStore } from "../stores/pipelineStore";
 import { useWorkspaceStore } from "../stores/workspaceStore";
 import { useEditorStore } from "../stores/editorStore";
@@ -75,6 +77,11 @@ export default function WorkspaceView() {
   const [ocrData, setOcrData] = useState<OcrResponse | undefined>();
   const [translationData, setTranslationData] = useState<TranslationResponse | undefined>();
   const [imageSize, setImageSize] = useState<{ width: number; height: number } | null>(null);
+  const navigate = useNavigate();
+  const queryClient = useQueryClient();
+  const [stripRefreshTick, setStripRefreshTick] = useState(0);
+  const [pendingDelete, setPendingDelete] = useState<{ pageId: string; pageNumber: number } | null>(null);
+  const [resetOpen, setResetOpen] = useState(false);
 
   const toast = useToastStore((s) => s.show);
 
@@ -252,6 +259,61 @@ export default function WorkspaceView() {
     }
   }, [pageId, runningStage, toast]);
 
+  const handleResetPage = useCallback(async () => {
+    if (!pageId) return;
+    try {
+      await api.resetArtifacts(pageId);
+    } catch (err) {
+      const status = (err as { status?: number }).status;
+      if (status !== 404) {
+        toast(`Reset failed: ${(err as Error).message}`, "error");
+        setResetOpen(false);
+        return;
+      }
+    }
+    usePipelineStore.getState().reset();
+    useEditorStore.getState().reset();
+    await queryClient.invalidateQueries({ queryKey: ["page", pageId] });
+    setResetOpen(false);
+    toast("Page reset", "info");
+  }, [pageId, queryClient, toast]);
+
+  const handleDeletePage = useCallback(async () => {
+    if (!pendingDelete) return;
+    const targetPageId = pendingDelete.pageId;
+    const db = await libraryDb();
+    const row = (await db.getAllFromIndex("pages", "by-pageId", targetPageId))[0];
+    if (!row) {
+      setPendingDelete(null);
+      return;
+    }
+    const chapterRowsBefore = chapterId
+      ? (await db.getAllFromIndex("pages", "by-chapter", chapterId)).sort((a, b) => a.sortOrder - b.sortOrder)
+      : [];
+    try {
+      await deletePageCascade(row);
+      toast(`Deleted page ${pendingDelete.pageNumber}`, "info");
+    } catch (err) {
+      toast(`Delete partially failed: ${(err as Error).message}`, "error");
+    }
+    setPendingDelete(null);
+
+    if (targetPageId === pageId) {
+      const idx = chapterRowsBefore.findIndex((p) => p.serverPageId === targetPageId);
+      const next = chapterRowsBefore[idx + 1] ?? chapterRowsBefore[idx - 1];
+      if (next) {
+        navigate(`/workspace/${next.serverPageId}`);
+      } else if (chapterId) {
+        navigate(`/chapter/${chapterId}`);
+      } else {
+        navigate("/");
+      }
+      return;
+    }
+
+    setStripRefreshTick((t) => t + 1);
+  }, [pendingDelete, pageId, chapterId, navigate, toast]);
+
   const cancelStage = useCallback(async () => {
     if (!pageId || !runningStage) return;
     try { await api.cancelRun(pageId); }
@@ -279,7 +341,12 @@ export default function WorkspaceView() {
       <DisconnectBanner />
 
       <div className="flex flex-1 overflow-hidden min-h-0">
-        <PageStrip chapterId={chapterId} currentPageId={pageId} />
+        <PageStrip
+          chapterId={chapterId}
+          currentPageId={pageId}
+          refreshTick={stripRefreshTick}
+          onDelete={(serverPageId, pageNumber) => setPendingDelete({ pageId: serverPageId, pageNumber })}
+        />
         <main className="relative flex-1 overflow-hidden flex items-center justify-center">
           <Canvas
             pageId={pageId}
@@ -353,6 +420,8 @@ export default function WorkspaceView() {
                 onStageClick={runStage}
                 onRunAll={runAll}
                 onCancel={cancelStage}
+                onReset={() => setResetOpen(true)}
+                canReset={runningStage == null}
               />
               <TranscriptPanel
                 regions={regions}
@@ -365,6 +434,19 @@ export default function WorkspaceView() {
           )}
         </aside>
       </div>
+
+      <DeletePageConfirmDialog
+        open={pendingDelete != null}
+        pageNumber={pendingDelete?.pageNumber ?? null}
+        onClose={() => setPendingDelete(null)}
+        onConfirm={handleDeletePage}
+      />
+      <ResetPageConfirmDialog
+        open={resetOpen}
+        pageNumber={pageSortOrder + 1}
+        onClose={() => setResetOpen(false)}
+        onConfirm={handleResetPage}
+      />
     </div>
   );
 }

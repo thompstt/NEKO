@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import InkButton from "../shared/InkButton";
 
 interface DialogProps {
@@ -114,6 +114,170 @@ export function CreateChapterDialog({
         </InkButton>
         <InkButton variant="primary" small onClick={handleSubmit}>
           create
+        </InkButton>
+      </div>
+    </DialogShell>
+  );
+}
+
+export function DeletePageConfirmDialog({
+  open,
+  pageNumber,
+  onClose,
+  onConfirm,
+}: DialogProps & {
+  pageNumber: number | null;
+  onConfirm: () => void;
+}) {
+  if (pageNumber == null) return null;
+  return (
+    <DialogShell open={open} onClose={onClose}>
+      <h2 className="mb-1 font-serif text-[20px] font-semibold text-ink">Delete page?</h2>
+      <p className="mb-5 font-serif italic text-[13px] text-ink-2 leading-relaxed">
+        Page {pageNumber} will be permanently deleted from your library and the
+        server. This cannot be undone.
+      </p>
+      <div className="flex justify-end gap-2">
+        <InkButton variant="ghost" small onClick={onClose}>
+          cancel
+        </InkButton>
+        <InkButton variant="hanko" small onClick={onConfirm}>
+          delete
+        </InkButton>
+      </div>
+    </DialogShell>
+  );
+}
+
+export interface ChapterEditPatch {
+  number: number;
+  title?: string;
+}
+
+export function EditChapterDialog({
+  open,
+  chapter,
+  onClose,
+  onSubmit,
+  onRequestDelete,
+}: DialogProps & {
+  chapter: { id: string; number: number; title?: string } | null;
+  onSubmit: (patch: ChapterEditPatch) => void;
+  onRequestDelete: () => void;
+}) {
+  const [number, setNumber] = useState("1");
+  const [title, setTitle] = useState("");
+
+  useEffect(() => {
+    if (!open || !chapter) return;
+    setNumber(String(chapter.number));
+    setTitle(chapter.title ?? "");
+  }, [open, chapter]);
+
+  if (!chapter) return null;
+
+  const handleSubmit = () => {
+    const num = parseFloat(number);
+    if (isNaN(num)) return;
+    onSubmit({ number: num, title: title.trim() || undefined });
+    onClose();
+  };
+
+  return (
+    <DialogShell open={open} onClose={onClose}>
+      <h2 className="mb-1 font-serif text-[20px] font-semibold text-ink">Edit chapter</h2>
+      <p className="mb-5 font-serif italic text-[12px] text-ink-3">Rename or renumber this chapter.</p>
+      <input
+        className={inputClass}
+        placeholder="Chapter number"
+        type="number"
+        step="0.5"
+        value={number}
+        onChange={(e) => setNumber(e.target.value)}
+        autoFocus
+      />
+      <input
+        className={inputClass}
+        placeholder="Title (optional)"
+        value={title}
+        onChange={(e) => setTitle(e.target.value)}
+      />
+      <div className="flex justify-between items-center mt-4">
+        <button
+          type="button"
+          onClick={onRequestDelete}
+          className="bg-transparent border-0 font-serif italic text-[12px] text-hanko-dk hover:text-hanko cursor-pointer"
+        >
+          Delete chapter…
+        </button>
+        <div className="flex gap-2">
+          <InkButton variant="ghost" small onClick={onClose}>
+            cancel
+          </InkButton>
+          <InkButton variant="primary" small onClick={handleSubmit}>
+            save
+          </InkButton>
+        </div>
+      </div>
+    </DialogShell>
+  );
+}
+
+export function DeleteChapterConfirmDialog({
+  open,
+  chapter,
+  pageCount,
+  onClose,
+  onConfirm,
+}: DialogProps & {
+  chapter: { number: number; title?: string } | null;
+  pageCount: number;
+  onConfirm: () => void;
+}) {
+  if (!chapter) return null;
+  const titleSuffix = chapter.title ? ` — ${chapter.title}` : "";
+  return (
+    <DialogShell open={open} onClose={onClose}>
+      <h2 className="mb-1 font-serif text-[20px] font-semibold text-ink">Delete chapter?</h2>
+      <p className="mb-5 font-serif italic text-[13px] text-ink-2 leading-relaxed">
+        Chapter {chapter.number}{titleSuffix} and all {pageCount} page{pageCount === 1 ? "" : "s"} will be
+        permanently deleted from your library and the server. This cannot be undone.
+      </p>
+      <div className="flex justify-end gap-2">
+        <InkButton variant="ghost" small onClick={onClose}>
+          cancel
+        </InkButton>
+        <InkButton variant="hanko" small onClick={onConfirm}>
+          delete
+        </InkButton>
+      </div>
+    </DialogShell>
+  );
+}
+
+export function ResetPageConfirmDialog({
+  open,
+  pageNumber,
+  onClose,
+  onConfirm,
+}: DialogProps & {
+  pageNumber: number | null;
+  onConfirm: () => void;
+}) {
+  return (
+    <DialogShell open={open} onClose={onClose}>
+      <h2 className="mb-1 font-serif text-[20px] font-semibold text-ink">Reset this page?</h2>
+      <p className="mb-5 font-serif italic text-[13px] text-ink-2 leading-relaxed">
+        All detection, OCR, translation, inpaint, and render artifacts for
+        {pageNumber != null ? ` page ${pageNumber}` : " this page"} will be
+        cleared. The source image is preserved.
+      </p>
+      <div className="flex justify-end gap-2">
+        <InkButton variant="ghost" small onClick={onClose}>
+          cancel
+        </InkButton>
+        <InkButton variant="hanko" small onClick={onConfirm}>
+          reset
         </InkButton>
       </div>
     </DialogShell>

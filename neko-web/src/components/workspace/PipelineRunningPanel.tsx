@@ -35,12 +35,15 @@ interface Props {
   onStageClick: (stage: PipelineStage) => void;
   onRunAll: () => void;
   onCancel: () => void;
+  onReset: () => void;
+  /** False while a stage is running — reset is disabled to avoid SSE races. */
+  canReset: boolean;
 }
 
 export default function PipelineRunningPanel({
   completedStages, runningStage, loadingModel,
   stageProgress, regions, gpu, memory,
-  onStageClick, onRunAll, onCancel,
+  onStageClick, onRunAll, onCancel, onReset, canReset,
 }: Props) {
   const isRunning = runningStage != null;
   const stageOrderIdx = runningStage ? STAGE_DEFS.findIndex((s) => s.id === runningStage) : -1;
@@ -103,14 +106,23 @@ export default function PipelineRunningPanel({
         )}
       </div>
 
-      {isRunning && (
-        <div className="px-[22px] py-2.5 border-t border-ink-3/15 flex justify-between items-center shrink-0">
-          <span className="font-serif italic text-[12px] text-ink-3">
-            {gpu ? `GPU ${gpu}` : ""}{gpu && memory ? " · " : ""}{memory ?? ""}
-          </span>
-          <InkButton variant="ghost" small onClick={onCancel}>cancel run</InkButton>
+      <div className="px-[22px] py-2.5 border-t border-ink-3/15 flex justify-between items-center shrink-0">
+        <span className="font-serif italic text-[12px] text-ink-3">
+          {isRunning ? `${gpu ? `GPU ${gpu}` : ""}${gpu && memory ? " · " : ""}${memory ?? ""}` : ""}
+        </span>
+        <div className="flex items-center gap-3">
+          <button
+            type="button"
+            onClick={onReset}
+            disabled={!canReset}
+            title={canReset ? undefined : "Cancel the run first"}
+            className="bg-transparent border-0 font-serif italic text-[12px] text-hanko-dk hover:text-hanko cursor-pointer disabled:text-ink-3/40 disabled:cursor-not-allowed"
+          >
+            Reset this page…
+          </button>
+          {isRunning && <InkButton variant="ghost" small onClick={onCancel}>cancel run</InkButton>}
         </div>
-      )}
+      </div>
     </div>
   );
 }

@@ -17,6 +17,8 @@ describe("PipelineRunningPanel stage_progress rendering", () => {
         onStageClick={noop}
         onRunAll={noop}
         onCancel={noop}
+        onReset={noop}
+        canReset={true}
       />,
     );
 
@@ -34,6 +36,8 @@ describe("PipelineRunningPanel stage_progress rendering", () => {
         onStageClick={noop}
         onRunAll={noop}
         onCancel={noop}
+        onReset={noop}
+        canReset={true}
       />,
     );
 
