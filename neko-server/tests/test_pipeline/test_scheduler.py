@@ -236,6 +236,26 @@ async def test_concurrent_pages_do_not_deadlock(
         assert stage in s2.artifacts
 
 
+@pytest.mark.asyncio
+async def test_concurrent_run_all_two_pages(
+    registry, session_manager, event_bus,
+    mock_detector, mock_ocr, mock_translator, mock_inpainter, mock_renderer,
+):
+    await _register_all(registry, mock_detector, mock_ocr, mock_translator, mock_inpainter, mock_renderer)
+    scheduler = PipelineScheduler(registry, session_manager, event_bus=event_bus)
+
+    s1 = session_manager.create(make_image())
+    s2 = session_manager.create(make_image())
+
+    await asyncio.gather(
+        scheduler.run_all(s1.id),
+        scheduler.run_all(s2.id),
+    )
+
+    assert PipelineStage.RENDER in s1.artifacts
+    assert PipelineStage.RENDER in s2.artifacts
+
+
 # ---------------------------------------------------------------------------
 # Persistence — run_stage writes artifact to disk
 # ---------------------------------------------------------------------------
@@ -736,16 +756,16 @@ async def test_cancel_current_run_cancels_in_flight(
     # Yield so the scheduler reaches the slow stage.
     for _ in range(20):
         await asyncio.sleep(0.05)
-        if sched._current_run_task is not None:
+        if sched._active_runs.get(page_id) is not None:
             break
 
-    assert sched._current_run_task is not None, "scheduler did not start tracking the run"
+    assert sched._active_runs.get(page_id) is not None, "scheduler did not start tracking the page run"
     assert sched.cancel_current_run(page_id) is True
 
     with pytest.raises(asyncio.CancelledError):
         await task
 
-    assert sched._current_run_task is None
+    assert sched._active_runs.get(page_id) is None
 
 
 # ---------------------------------------------------------------------------
