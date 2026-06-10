@@ -104,6 +104,25 @@ class TestDetect:
         result = await provider.detect(_make_image())
         assert len(result.regions) == 1
 
+    async def test_drops_tiny_boxes(self):
+        # ~1px wide / 0.5px tall on a 1000x500 image — below MIN_BOX_PX,
+        # would produce a degenerate crop downstream in OCR.
+        payload = [
+            {"box_2d": [100, 400, 101, 401], "region_type": "bubble"},
+            {"box_2d": [0, 0, 100, 100], "region_type": "bubble"},
+        ]
+        provider, _ = _make_provider(payload)
+        result = await provider.detect(_make_image())
+        assert len(result.regions) == 1
+
+    async def test_skips_unknown_region_type(self):
+        # The response schema enum is best-effort — an unknown label must be
+        # skipped (like RT-DETR skipping unknown class IDs), not crash the page.
+        payload = [{"box_2d": [0, 0, 100, 100], "region_type": "panel"}]
+        provider, _ = _make_provider(payload)
+        result = await provider.detect(_make_image())
+        assert result.regions == []
+
     async def test_unloaded_raises(self):
         provider = GeminiDetector(project="p", location="l", model="m")
         with pytest.raises(RuntimeError, match="before load"):

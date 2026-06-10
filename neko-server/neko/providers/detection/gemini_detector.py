@@ -31,6 +31,10 @@ log = logging.getLogger(__name__)
 # Gemini doesn't emit calibrated detection scores; use a fixed confidence.
 FIXED_CONFIDENCE = 0.9
 
+# Boxes narrower/shorter than this (in pixels) produce degenerate crops
+# downstream in OCR — drop them, mirroring RT-DETR's minimum box size.
+MIN_BOX_PX = 2.0
+
 PROMPT = """\
 Detect every text region on this Japanese manga page.
 
@@ -129,13 +133,21 @@ class GeminiDetector(DetectorProvider):
                 y0 = min(max(ymin / 1000.0 * h, 0.0), float(h))
                 x1 = min(max(xmax / 1000.0 * w, 0.0), float(w))
                 y1 = min(max(ymax / 1000.0 * h, 0.0), float(h))
-                if x1 <= x0 or y1 <= y0:
+                if (x1 - x0) < MIN_BOX_PX or (y1 - y0) < MIN_BOX_PX:
                     log.debug("gemini-detect: dropping degenerate box %s", item)
+                    continue
+                try:
+                    region_type = RegionType(item["region_type"])
+                except ValueError:
+                    log.warning(
+                        "gemini-detect: unknown region_type %r, skipping",
+                        item["region_type"],
+                    )
                     continue
                 regions.append(
                     TextRegion(
                         bounding_box=(x0, y0, x1, y1),
-                        region_type=RegionType(item["region_type"]),
+                        region_type=region_type,
                         block_type=BlockType.TEXT,
                         confidence=FIXED_CONFIDENCE,
                     )
