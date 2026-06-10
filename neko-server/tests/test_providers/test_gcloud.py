@@ -94,3 +94,10 @@ class TestWithRetry:
 
 def test_adc_help_mentions_gcloud_command():
     assert "gcloud auth application-default login" in ADC_HELP
+
+
+def test_make_client_passes_vertexai_args():
+    with patch("google.genai.Client") as mock_client:
+        from neko.providers.gcloud import make_client
+        make_client("my-proj", "us-central1")
+    mock_client.assert_called_once_with(vertexai=True, project="my-proj", location="us-central1")

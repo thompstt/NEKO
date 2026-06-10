@@ -8,10 +8,12 @@ ADC default project.
 from __future__ import annotations
 
 import asyncio
-from typing import Any, Awaitable, Callable
+from typing import TYPE_CHECKING, Any, Awaitable, Callable
 
-from google import genai
 from google.genai import errors
+
+if TYPE_CHECKING:
+    from google import genai
 
 ADC_HELP = (
     "Google Cloud credentials not available — run "
@@ -32,6 +34,8 @@ def resolve_project(configured: str | None) -> str | None:
         _, project = google.auth.default()
         return project
     except Exception:
+        # google.auth raises several unrelated exception types
+        # (DefaultCredentialsError, TransportError, OSError...) — keep broad.
         return None
 
 
@@ -42,13 +46,17 @@ def vertex_eligible(configured_project: str | None) -> tuple[bool, str | None]:
 
         _, adc_project = google.auth.default()
     except Exception:
+        # google.auth raises several unrelated exception types
+        # (DefaultCredentialsError, TransportError, OSError...) — keep broad.
         return False, "Google Cloud ADC not configured"
     if not (configured_project or adc_project):
         return False, "No Google Cloud project configured"
     return True, None
 
 
-def make_client(project: str, location: str) -> genai.Client:
+def make_client(project: str, location: str) -> "genai.Client":
+    from google import genai  # deferred — ~1s import, only paid when a gcloud provider loads
+
     return genai.Client(vertexai=True, project=project, location=location)
 
 
