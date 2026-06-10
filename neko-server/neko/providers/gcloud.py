@@ -10,8 +10,6 @@ from __future__ import annotations
 import asyncio
 from typing import TYPE_CHECKING, Any, Awaitable, Callable
 
-from google.genai import errors
-
 if TYPE_CHECKING:
     from google import genai
 
@@ -72,6 +70,8 @@ async def with_retry(
     base_delay: float = 1.0,
 ) -> Any:
     """Await ``fn()``, retrying transient API errors with exponential backoff."""
+    from google.genai import errors  # full SDK already loaded by make_client by the time retries run; no-op sys.modules hit
+
     for attempt in range(attempts):
         try:
             return await fn()
