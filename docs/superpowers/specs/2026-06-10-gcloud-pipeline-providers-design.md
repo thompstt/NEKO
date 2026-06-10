@@ -52,9 +52,11 @@ code change.
   (via `google.auth.default()`) and a project id known. Ineligible providers
   are silently skipped during `preload_with_fallback()`, exactly like keyless
   cloud translators today.
-- `load()` = build the client + one cheap credential validation call.
-  `unload()` = drop the client. Missing ADC at explicit load time raises an
-  actionable error: "run `gcloud auth application-default login`".
+- `load()` = resolve the project via ADC + build the client (the ADC probe
+  itself validates credentials; a bad project surfaces on the first real call,
+  which has retry/error handling). `unload()` = drop the client. Missing ADC
+  at explicit load time raises an actionable error: "run `gcloud auth
+  application-default login`".
 - All four providers are `ResourceType.NETWORK` (network semaphore, 8
   concurrent) and `role = "primary"`.
 
