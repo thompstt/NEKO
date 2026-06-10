@@ -527,3 +527,46 @@ class TestPreloadWithFallbackEligibility:
         for evt_type, payload in capturing_bus.events:
             if evt_type == "model_load_error":
                 assert payload["provider"] != "deepl"
+
+
+# ---------------------------------------------------------------------------
+# Gcloud / Vertex AI eligibility and fallback chains
+# ---------------------------------------------------------------------------
+
+class TestGcloudEligibility:
+    def _provider(self, name: str):
+        from types import SimpleNamespace
+        return SimpleNamespace(name=name, _project=None)
+
+    def test_gcloud_provider_ineligible_without_adc(self):
+        from unittest.mock import patch
+        from neko.runtime.registry import _provider_eligible
+        with patch("neko.providers.gcloud.vertex_eligible", return_value=(False, "Google Cloud ADC not configured")):
+            for name in ("gemini-detect", "gemini-ocr", "gemini-translate", "imagen-inpaint"):
+                eligible, reason = _provider_eligible(self._provider(name))
+                assert eligible is False
+                assert "ADC" in reason
+
+    def test_gcloud_provider_eligible_with_adc(self):
+        from unittest.mock import patch
+        from neko.runtime.registry import _provider_eligible
+        with patch("neko.providers.gcloud.vertex_eligible", return_value=(True, None)):
+            eligible, reason = _provider_eligible(self._provider("gemini-translate"))
+            assert eligible is True
+            assert reason is None
+
+    def test_fallback_chains_keep_local_first(self):
+        from neko.core.enums import PipelineStage
+        from neko.runtime.registry import FALLBACK_ORDER
+        assert FALLBACK_ORDER[(PipelineStage.DETECT, "primary")] == [
+            "rtdetr-comic", "gemini-detect",
+        ]
+        assert FALLBACK_ORDER[(PipelineStage.OCR, "primary")] == [
+            "manga-ocr", "paddleocr-vl", "gemini-ocr",
+        ]
+        assert FALLBACK_ORDER[(PipelineStage.TRANSLATE, "primary")] == [
+            "deepl", "google-translate", "gemini-translate",
+        ]
+        assert FALLBACK_ORDER[(PipelineStage.INPAINT, "primary")] == [
+            "aot", "lama", "imagen-inpaint",
+        ]
