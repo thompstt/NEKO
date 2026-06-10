@@ -1061,6 +1061,7 @@ async def test_translate_receives_page_image(
         captured["image"] = image
         return await original_translate(texts, image=image, progress=progress)
 
+    # Assigning a bare function to the instance attribute intentionally shadows the bound method (no `self`).
     mock_translator.translate = capturing_translate
 
     await _register_all(

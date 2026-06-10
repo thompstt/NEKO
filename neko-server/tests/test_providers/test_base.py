@@ -47,6 +47,28 @@ class TestProviderRole:
         assert d.role == "primary"
 
 
+class TestTranslatorProvider:
+    def test_abstract_method(self):
+        with pytest.raises(TypeError):
+            TranslatorProvider()
+
+    def test_concrete_translator(self):
+        class DummyTranslator(TranslatorProvider):
+            name = "dummy-translator"
+            stage = PipelineStage.TRANSLATE
+            resource_type = ResourceType.NETWORK
+            async def load(self, progress_callback=None): pass
+            async def unload(self): pass
+            @property
+            def is_loaded(self): return False
+            async def translate(self, texts, *, image=None, progress=None):
+                return []
+
+        t = DummyTranslator()
+        assert t.role == "primary"
+        assert t.stage == PipelineStage.TRANSLATE
+
+
 class TestSegmenterProvider:
     def test_abstract_method(self):
         with pytest.raises(TypeError):
