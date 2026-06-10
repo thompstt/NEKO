@@ -33,6 +33,8 @@ dependencies = [
     "unidic-lite",
     # --- HuggingFace downloads ---
     "huggingface-hub>=0.20",
+    # --- Google Cloud (Vertex AI) providers ---
+    "google-genai>=1.0",
 ]
 
 [project.optional-dependencies]

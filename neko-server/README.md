@@ -78,6 +78,28 @@ under `[active_providers].ocr`.
 First use of either downloads its model files on-demand; second-and-later
 loads are cached under `model_cache_dir` (defaults to `~/.neko/models`).
 
+### Optional: Google Cloud (Vertex AI) providers
+
+`gemini-detect`, `gemini-ocr`, `gemini-translate`, and `imagen-inpaint` run the
+pipeline stages on Vertex AI. They authenticate with Application Default
+Credentials — no API key:
+
+````bash
+gcloud auth application-default login
+````
+
+Optionally set the project and models in `neko-config.toml`:
+
+````toml
+[gcloud]
+project = "my-project-id"     # falls back to the ADC default project
+location = "us-central1"
+translate_model = "gemini-2.5-pro"
+````
+
+Then pick the providers per stage in Settings (or `[active_providers]`).
+Without ADC the providers stay registered but are skipped at startup.
+
 ## Tests
 
 ```bash

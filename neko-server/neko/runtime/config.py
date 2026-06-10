@@ -64,6 +64,14 @@ class ServerConfig(BaseSettings):
     mask_cleanup_dilation_px: int = 32
     mask_cleanup_region_types: list[str] = ["bubble", "caption", "sfx"]
 
+    # --- Google Cloud / Vertex AI preferences (from [gcloud] in TOML) ---
+    gcloud_project: str | None = None
+    gcloud_location: str = "us-central1"
+    gcloud_detect_model: str = "gemini-2.5-flash"
+    gcloud_ocr_model: str = "gemini-2.5-flash"
+    gcloud_translate_model: str = "gemini-2.5-pro"
+    gcloud_inpaint_model: str = "imagen-3.0-capability-001"
+
     # --- Internal ---
     config_path: Path | None = None
 
@@ -138,6 +146,20 @@ class ServerConfig(BaseSettings):
             if "inpaint" in routing and "inpaint_region_types" not in data:
                 data["inpaint_region_types"] = list(routing["inpaint"])
 
+        # Google Cloud / Vertex AI section
+        gcloud = toml_data.get("gcloud", {})
+        if isinstance(gcloud, dict):
+            for toml_key, field in (
+                ("project", "gcloud_project"),
+                ("location", "gcloud_location"),
+                ("detect_model", "gcloud_detect_model"),
+                ("ocr_model", "gcloud_ocr_model"),
+                ("translate_model", "gcloud_translate_model"),
+                ("inpaint_model", "gcloud_inpaint_model"),
+            ):
+                if toml_key in gcloud and field not in data:
+                    data[field] = gcloud[toml_key]
+
         # Active providers section
         providers_raw = toml_data.get("active_providers", {})
         providers: dict[PipelineStage, str] = dict(_DEFAULT_PROVIDERS)
@@ -190,6 +212,17 @@ class ServerConfig(BaseSettings):
         }
         if self.font_path is not None:
             data["font_path"] = self.font_path
+
+        gcloud_data: dict[str, Any] = {
+            "location": self.gcloud_location,
+            "detect_model": self.gcloud_detect_model,
+            "ocr_model": self.gcloud_ocr_model,
+            "translate_model": self.gcloud_translate_model,
+            "inpaint_model": self.gcloud_inpaint_model,
+        }
+        if self.gcloud_project is not None:
+            gcloud_data["project"] = self.gcloud_project
+        data["gcloud"] = gcloud_data
 
         self.config_path.parent.mkdir(parents=True, exist_ok=True)
         with open(self.config_path, "wb") as f:

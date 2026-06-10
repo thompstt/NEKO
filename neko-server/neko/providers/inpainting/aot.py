@@ -232,6 +232,7 @@ from safetensors.torch import load_file
 from neko.core.enums import PipelineStage, ResourceType
 from neko.core.models import TextRegion
 from neko.providers.base import InpainterProvider
+from neko.providers.inpainting.mask_utils import build_text_mask
 from neko.runtime.download_manager import DownloadManager
 from neko.runtime.perf import current_recorder, gpu_peak, phase
 
@@ -282,20 +283,7 @@ class AOTProvider(InpainterProvider):
             img_np = np.array(pil_img)
             h, w = img_np.shape[:2]
 
-            seg_mask = mask_data if isinstance(mask_data, np.ndarray) and mask_data.shape == (h, w) else None
-
-            mask_np = np.zeros((h, w), dtype=np.uint8)
-            for region in regions:
-                x0, y0, x1, y1 = (int(v) for v in region.bounding_box)
-                x0 = max(0, x0); y0 = max(0, y0); x1 = min(w, x1); y1 = min(h, y1)
-                if seg_mask is not None:
-                    mask_np[y0:y1, x0:x1] = np.where(seg_mask[y0:y1, x0:x1] > 127, 255, mask_np[y0:y1, x0:x1])
-                else:
-                    mask_np[y0:y1, x0:x1] = 255
-
-            if seg_mask is not None and np.count_nonzero(mask_np) > 0:
-                kernel = cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (5, 5))
-                mask_np = cv2.dilate(mask_np, kernel, iterations=2)
+            mask_np = build_text_mask(h, w, regions, mask_data)
 
             if mask_np.max() == 0:
                 buf = io.BytesIO()
