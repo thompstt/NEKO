@@ -143,6 +143,10 @@ There is **no decorator/auto-discovery** — providers are instantiated and `reg
 | INPAINT | `aot` | ✅ | primary | GPU | AOT-GAN generator (safetensors) |
 | INPAINT | `lama` | — | primary | GPU | FFC/LaMa; flat-fill fast path |
 | RENDER | `neko-renderer` | ✅ | primary | CPU | PIL; word-wrap + binary-search font fit; bundled TTFs |
+| DETECT | `gemini-detect` | — | primary | network | Gemini box detection + bubble/caption/sfx classification (Vertex AI, ADC) |
+| OCR | `gemini-ocr` | — | primary | network | Gemini multimodal transcription of region crops (Vertex AI, ADC) |
+| TRANSLATE | `gemini-translate` | — | primary | network | Gemini full-page context translation (Vertex AI, ADC) |
+| INPAINT | `imagen-inpaint` | — | primary | network | Imagen mask-based text removal (Vertex AI, ADC) |
 
 > **History:** the `google-vision` (detect alt) and `stability` (inpaint alt) providers documented in earlier revisions were **removed** in commit `2ec6d09`. All five stages are now implemented — there are **no stub providers**.
 
