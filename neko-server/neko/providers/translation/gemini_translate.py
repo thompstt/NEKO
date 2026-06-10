@@ -122,7 +122,18 @@ class GeminiTranslator(TranslatorProvider):
             )
 
         async with phase("postprocess"):
-            items = json.loads(response.text)
+            try:
+                items = json.loads(response.text)
+            except (TypeError, json.JSONDecodeError) as exc:
+                raise RuntimeError(
+                    f"gemini-translate: invalid JSON from model: {exc}"
+                ) from exc
+            if not isinstance(items, list) or not all(
+                isinstance(item, dict) for item in items
+            ):
+                raise RuntimeError(
+                    f"gemini-translate: unexpected response structure: {type(items).__name__}"
+                )
             by_index = {item["index"]: item["text"] for item in items}
             expected = set(range(len(non_empty)))
             if set(by_index) != expected:

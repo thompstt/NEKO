@@ -102,6 +102,11 @@ class TestTranslate:
         assert [r.translated_text for r in results] == ["", ""]
         assert fake.calls == []
 
+    async def test_malformed_response_structure_raises(self):
+        provider, _ = _make_provider(["not-a-dict"])
+        with pytest.raises(RuntimeError, match="unexpected response structure"):
+            await provider.translate([_make_text("a")])
+
     async def test_index_mismatch_raises(self):
         provider, _ = _make_provider([{"index": 0, "text": "Hi"}, {"index": 5, "text": "??"}])
         with pytest.raises(RuntimeError, match="indices"):
