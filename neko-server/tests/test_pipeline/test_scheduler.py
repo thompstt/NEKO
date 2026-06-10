@@ -1045,3 +1045,32 @@ async def test_detect_progress_reaches_one_even_when_aux_fails(
         f"bar should reach 1.0 even with aux failure, got {progress_events[-1]['progress']}"
     # stage_completed still fires
     assert any(e["type"] == "stage_completed" for e in events)
+
+
+@pytest.mark.asyncio
+async def test_translate_receives_page_image(
+    scheduler, registry, session_manager,
+    mock_detector, mock_ocr, mock_translator, mock_inpainter, mock_renderer,
+):
+    """The scheduler must pass the session's page image to translate()."""
+    captured: dict = {}
+
+    original_translate = mock_translator.translate
+
+    async def capturing_translate(texts, *, image=None, progress=None):
+        captured["image"] = image
+        return await original_translate(texts, image=image, progress=progress)
+
+    mock_translator.translate = capturing_translate
+
+    await _register_all(
+        registry, mock_detector, mock_ocr, mock_translator,
+        mock_inpainter, mock_renderer,
+    )
+    image = make_image()
+    session = session_manager.create(image)
+    await scheduler.run_stage(session.id, PipelineStage.DETECT)
+    await scheduler.run_stage(session.id, PipelineStage.OCR)
+    await scheduler.run_stage(session.id, PipelineStage.TRANSLATE)
+
+    assert captured["image"] == image

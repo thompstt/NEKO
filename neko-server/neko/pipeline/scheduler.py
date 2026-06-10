@@ -266,7 +266,9 @@ class PipelineScheduler:
             to_translate = [r for r, m in zip(recognized, mask) if m]
             log.info("Translate: %d/%d regions (default types: %s)", len(to_translate), len(recognized), self._translate_region_types)
 
-            results = await provider.translate(to_translate, progress=primary_progress)
+            results = await provider.translate(
+                to_translate, image=session.image, progress=primary_progress,
+            )
 
             result_iter = iter(results)
             expanded_t: list[TranslatedText] = []
