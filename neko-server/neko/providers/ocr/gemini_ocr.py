@@ -16,7 +16,7 @@ from neko.core.enums import PipelineStage, ResourceType
 from neko.core.models import RecognizedText, TextRegion
 from neko.providers.base import OCRProvider
 from neko.providers.gcloud import ADC_HELP, make_client, resolve_project, with_retry
-from neko.runtime.perf import phase
+from neko.runtime.perf import current_recorder, phase
 
 log = logging.getLogger(__name__)
 
@@ -114,8 +114,18 @@ class GeminiOCRProvider(OCRProvider):
             )
 
         async with phase("postprocess"):
-            items = json.loads(response.text)
+            raw = response.text
+            if not raw:
+                raise RuntimeError(
+                    "gemini-ocr: empty response from model (possible safety filter)"
+                )
+            items = json.loads(raw)
             by_index = {item["index"]: item["text"] for item in items}
+            if len(items) != len(by_index):
+                raise RuntimeError(
+                    f"gemini-ocr returned {len(items)} items with duplicate indices "
+                    f"for {len(regions)} regions"
+                )
             expected = set(range(len(regions)))
             if set(by_index) != expected:
                 raise RuntimeError(
@@ -124,6 +134,9 @@ class GeminiOCRProvider(OCRProvider):
                 )
             if progress:
                 progress(1.0, f"reading {len(regions)} regions…")
+            rec = current_recorder()
+            if rec is not None:
+                rec.record_extra("regions_processed", len(regions))
             return [
                 RecognizedText(region=region, text=by_index[i], confidence=1.0)
                 for i, region in enumerate(regions)

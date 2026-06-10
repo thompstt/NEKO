@@ -88,6 +88,28 @@ class TestRecognize:
         with pytest.raises(RuntimeError, match="indices"):
             await provider.recognize(_make_image(), [_make_region(0, 0, 50, 50)])
 
+    async def test_duplicate_indices_raise(self):
+        payload = [
+            {"index": 0, "text": "a"},
+            {"index": 0, "text": "b"},
+            {"index": 1, "text": "c"},
+        ]
+        provider, _ = _make_provider(payload)
+        regions = [_make_region(0, 0, 50, 50), _make_region(100, 0, 150, 50)]
+        with pytest.raises(RuntimeError, match="duplicate"):
+            await provider.recognize(_make_image(), regions)
+
+    async def test_empty_response_text_raises(self):
+        provider, _ = _make_provider([])
+
+        class FakeEmptyModels:
+            async def generate_content(self, **kwargs):
+                return SimpleNamespace(text=None)
+
+        provider._client = SimpleNamespace(aio=SimpleNamespace(models=FakeEmptyModels()))
+        with pytest.raises(RuntimeError, match="empty response"):
+            await provider.recognize(_make_image(), [_make_region(0, 0, 50, 50)])
+
     async def test_clamps_region_crops_to_image_bounds(self):
         # Region extends past the right/bottom edge — crop must not error.
         provider, fake = _make_provider([{"index": 0, "text": "ok"}])
