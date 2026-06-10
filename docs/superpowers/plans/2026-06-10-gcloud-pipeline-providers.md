@@ -62,9 +62,9 @@ class TestGcloudConfig:
         config = ServerConfig()
         assert config.gcloud_project is None
         assert config.gcloud_location == "us-central1"
-        assert config.gcloud_detect_model == "gemini-3.5-flash"
-        assert config.gcloud_ocr_model == "gemini-3.5-flash"
-        assert config.gcloud_translate_model == "gemini-3.5-pro"
+        assert config.gcloud_detect_model == "gemini-2.5-flash"
+        assert config.gcloud_ocr_model == "gemini-2.5-flash"
+        assert config.gcloud_translate_model == "gemini-2.5-pro"
         assert config.gcloud_inpaint_model == "imagen-3.0-capability-001"
 
     def test_loads_gcloud_section_from_toml(self, tmp_path):
@@ -73,14 +73,14 @@ class TestGcloudConfig:
             '[gcloud]\n'
             'project = "my-proj"\n'
             'location = "europe-west4"\n'
-            'translate_model = "gemini-3.5-flash"\n'
+            'translate_model = "gemini-2.5-flash"\n'
         )
         config = ServerConfig(config_path=config_file)
         assert config.gcloud_project == "my-proj"
         assert config.gcloud_location == "europe-west4"
-        assert config.gcloud_translate_model == "gemini-3.5-flash"
+        assert config.gcloud_translate_model == "gemini-2.5-flash"
         # Unspecified keys keep defaults
-        assert config.gcloud_detect_model == "gemini-3.5-flash"
+        assert config.gcloud_detect_model == "gemini-2.5-flash"
         assert config.gcloud_inpaint_model == "imagen-3.0-capability-001"
 
     def test_save_round_trips_gcloud_section(self, tmp_path):
@@ -118,9 +118,9 @@ In `neko/runtime/config.py`, after the CTD preferences block (after the `mask_cl
     # --- Google Cloud / Vertex AI preferences (from [gcloud] in TOML) ---
     gcloud_project: str | None = None
     gcloud_location: str = "us-central1"
-    gcloud_detect_model: str = "gemini-3.5-flash"
-    gcloud_ocr_model: str = "gemini-3.5-flash"
-    gcloud_translate_model: str = "gemini-3.5-pro"
+    gcloud_detect_model: str = "gemini-2.5-flash"
+    gcloud_ocr_model: str = "gemini-2.5-flash"
+    gcloud_translate_model: str = "gemini-2.5-pro"
     gcloud_inpaint_model: str = "imagen-3.0-capability-001"
 ```
 
@@ -537,7 +537,7 @@ class FakeAioModels:
 
 
 def _make_provider(payload) -> tuple[GeminiTranslator, FakeAioModels]:
-    provider = GeminiTranslator(project="p", location="us-central1", model="gemini-3.5-pro")
+    provider = GeminiTranslator(project="p", location="us-central1", model="gemini-2.5-pro")
     fake = FakeAioModels(payload)
     provider._client = SimpleNamespace(aio=SimpleNamespace(models=fake))
     return provider, fake
@@ -582,7 +582,7 @@ class TestTranslate:
         assert [r.translated_text for r in results] == ["Hello", "Goodbye"]
         assert results[0].original is texts[0]
         call = fake.calls[0]
-        assert call["model"] == "gemini-3.5-pro"
+        assert call["model"] == "gemini-2.5-pro"
         # First content part is the page image, second the prompt+lines text.
         assert len(call["contents"]) == 2
         assert "こんにちは" in call["contents"][1]
@@ -837,7 +837,7 @@ class FakeAioModels:
 
 
 def _make_provider(payload) -> tuple[GeminiOCRProvider, FakeAioModels]:
-    provider = GeminiOCRProvider(project="p", location="us-central1", model="gemini-3.5-flash")
+    provider = GeminiOCRProvider(project="p", location="us-central1", model="gemini-2.5-flash")
     fake = FakeAioModels(payload)
     provider._client = SimpleNamespace(aio=SimpleNamespace(models=fake))
     return provider, fake
@@ -1098,7 +1098,7 @@ class FakeAioModels:
 
 
 def _make_provider(payload) -> tuple[GeminiDetector, FakeAioModels]:
-    provider = GeminiDetector(project="p", location="us-central1", model="gemini-3.5-flash")
+    provider = GeminiDetector(project="p", location="us-central1", model="gemini-2.5-flash")
     fake = FakeAioModels(payload)
     provider._client = SimpleNamespace(aio=SimpleNamespace(models=fake))
     return provider, fake
@@ -2028,7 +2028,7 @@ def _bubble_region() -> TextRegion:
 async def test_gemini_detect_live():
     from neko.providers.detection.gemini_detector import GeminiDetector
 
-    provider = GeminiDetector(project=None, location=LOCATION, model="gemini-3.5-flash")
+    provider = GeminiDetector(project=None, location=LOCATION, model="gemini-2.5-flash")
     await provider.load()
     result = await provider.detect(_test_page())
     assert len(result.regions) >= 1
@@ -2038,7 +2038,7 @@ async def test_gemini_detect_live():
 async def test_gemini_ocr_live():
     from neko.providers.ocr.gemini_ocr import GeminiOCRProvider
 
-    provider = GeminiOCRProvider(project=None, location=LOCATION, model="gemini-3.5-flash")
+    provider = GeminiOCRProvider(project=None, location=LOCATION, model="gemini-2.5-flash")
     await provider.load()
     results = await provider.recognize(_test_page(), [_bubble_region()])
     assert len(results) == 1
@@ -2048,7 +2048,7 @@ async def test_gemini_ocr_live():
 async def test_gemini_translate_live():
     from neko.providers.translation.gemini_translate import GeminiTranslator
 
-    provider = GeminiTranslator(project=None, location=LOCATION, model="gemini-3.5-pro")
+    provider = GeminiTranslator(project=None, location=LOCATION, model="gemini-2.5-pro")
     await provider.load()
     texts = [RecognizedText(region=_bubble_region(), text="こんにちは", confidence=1.0)]
     results = await provider.translate(texts, image=_test_page())
@@ -2110,7 +2110,7 @@ Optionally set the project and models in `neko-config.toml`:
 [gcloud]
 project = "my-project-id"     # falls back to the ADC default project
 location = "us-central1"
-translate_model = "gemini-3.5-pro"
+translate_model = "gemini-2.5-pro"
 ```
 
 Then pick the providers per stage in Settings (or `[active_providers]`).

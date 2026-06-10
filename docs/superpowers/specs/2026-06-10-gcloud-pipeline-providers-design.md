@@ -36,9 +36,9 @@ New `ServerConfig` fields, persisted under a `[gcloud]` TOML section:
 [gcloud]
 project = "my-project-id"        # optional; falls back to gcloud default project
 location = "us-central1"
-detect_model = "gemini-3.5-flash"
-ocr_model = "gemini-3.5-flash"
-translate_model = "gemini-3.5-pro"
+detect_model = "gemini-2.5-flash"
+ocr_model = "gemini-2.5-flash"
+translate_model = "gemini-2.5-pro"
 inpaint_model = "imagen-3.0-capability-001"
 ```
 
