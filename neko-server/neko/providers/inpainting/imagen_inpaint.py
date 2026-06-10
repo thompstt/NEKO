@@ -1,0 +1,142 @@
+"""Text removal via Imagen mask-based editing on Vertex AI.
+
+Sends the page plus a user-provided text mask with
+EDIT_MODE_INPAINT_REMOVAL. Because generative editing can subtly redraw
+art anywhere, the result is composited back over the original so only
+masked pixels change.
+"""
+from __future__ import annotations
+
+import io
+import logging
+from typing import Any
+
+import numpy as np
+from PIL import Image
+from google.genai import types
+from google.genai.types import MaskReferenceImage, RawReferenceImage
+
+from neko.core.enums import PipelineStage, ResourceType
+from neko.core.models import TextRegion
+from neko.providers.base import InpainterProvider
+from neko.providers.gcloud import ADC_HELP, make_client, resolve_project, with_retry
+from neko.providers.inpainting.mask_utils import build_text_mask
+from neko.runtime.perf import phase
+
+log = logging.getLogger(__name__)
+
+PROMPT = "clean empty background, original artwork without any text or lettering"
+
+
+class ImagenInpainter(InpainterProvider):
+    name = "imagen-inpaint"
+    stage = PipelineStage.INPAINT
+    resource_type = ResourceType.NETWORK
+
+    def __init__(self, project: str | None, location: str, model: str) -> None:
+        self._project = project
+        self._location = location
+        self._model = model
+        self._client = None
+
+    async def load(self, progress_callback=None) -> None:
+        project = resolve_project(self._project)
+        if project is None:
+            raise RuntimeError(ADC_HELP)
+        self._client = make_client(project, self._location)
+
+    async def unload(self) -> None:
+        self._client = None
+
+    @property
+    def is_loaded(self) -> bool:
+        return self._client is not None
+
+    async def inpaint(
+        self,
+        image: bytes,
+        regions: list[TextRegion],
+        mask_data: Any = None,
+        *,
+        progress=None,
+    ) -> bytes:
+        if not self.is_loaded:
+            raise RuntimeError("ImagenInpainter.inpaint() called before load()")
+        if progress:
+            progress(0.0, "preparing mask…")
+
+        async with phase("preprocess"):
+            pil_img = Image.open(io.BytesIO(image)).convert("RGB")
+            img_np = np.array(pil_img)
+            h, w = img_np.shape[:2]
+
+            mask_np = build_text_mask(h, w, regions, mask_data)
+            if mask_np.max() == 0:
+                buf = io.BytesIO()
+                pil_img.save(buf, format="PNG")
+                if progress:
+                    progress(1.0, "filling background…")
+                return buf.getvalue()
+
+            mask_buf = io.BytesIO()
+            Image.fromarray(mask_np).save(mask_buf, format="PNG")
+
+            raw_ref = RawReferenceImage(
+                reference_id=1,
+                reference_image=types.Image(image_bytes=image),
+            )
+            mask_ref = MaskReferenceImage(
+                reference_id=2,
+                reference_image=types.Image(image_bytes=mask_buf.getvalue()),
+                config=types.MaskReferenceConfig(
+                    mask_mode="MASK_MODE_USER_PROVIDED",
+                    mask_dilation=0.0,
+                ),
+            )
+
+        if progress:
+            progress(0.3, "filling background…")
+
+        async with phase("inference"):
+            response = await with_retry(
+                lambda: self._client.aio.models.edit_image(
+                    model=self._model,
+                    prompt=PROMPT,
+                    reference_images=[raw_ref, mask_ref],
+                    config=types.EditImageConfig(
+                        edit_mode="EDIT_MODE_INPAINT_REMOVAL",
+                        number_of_images=1,
+                        include_rai_reason=True,
+                        output_mime_type="image/png",
+                    ),
+                )
+            )
+
+        async with phase("postprocess"):
+            generated = getattr(response, "generated_images", None) or []
+            if not generated:
+                rai = getattr(response, "rai_filtered_reason", None)
+                raise RuntimeError(
+                    "imagen-inpaint returned no image — likely blocked by a "
+                    f"safety filter (reason: {rai}). Switch the inpaint stage "
+                    "to 'lama' or 'aot' for this page."
+                )
+            out_bytes = generated[0].image.image_bytes
+            out_img = Image.open(io.BytesIO(out_bytes)).convert("RGB")
+            if out_img.size != (w, h):
+                log.info(
+                    "imagen-inpaint: resizing response %s back to %s",
+                    out_img.size, (w, h),
+                )
+                out_img = out_img.resize((w, h), Image.LANCZOS)
+            out_np = np.array(out_img)
+
+            # Composite: only masked pixels take the edited result.
+            mask_3 = (mask_np > 0)[..., None]
+            composite = np.where(mask_3, out_np, img_np)
+
+            buf = io.BytesIO()
+            Image.fromarray(composite).save(buf, format="PNG")
+            if progress:
+                progress(1.0, "filling background…")
+            return buf.getvalue()
