@@ -107,6 +107,13 @@ class TestInpaint:
         with pytest.raises(RuntimeError, match="safety"):
             await provider.inpaint(_png(100, 80), [_region(10, 10, 30, 30)], None)
 
+    async def test_null_image_with_rai_reason_raises_with_safety_hint(self):
+        provider, _ = _make_provider(SimpleNamespace(
+            generated_images=[SimpleNamespace(image=None, rai_filtered_reason="VIOLENCE")]
+        ))
+        with pytest.raises(RuntimeError, match="VIOLENCE"):
+            await provider.inpaint(_png(100, 80), [_region(10, 10, 30, 30)], None)
+
     async def test_unloaded_raises(self):
         provider = ImagenInpainter(project="p", location="l", model="m")
         with pytest.raises(RuntimeError, match="before load"):

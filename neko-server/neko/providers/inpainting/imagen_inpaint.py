@@ -114,14 +114,15 @@ class ImagenInpainter(InpainterProvider):
 
         async with phase("postprocess"):
             generated = getattr(response, "generated_images", None) or []
-            if not generated:
-                rai = getattr(response, "rai_filtered_reason", None)
+            first = generated[0] if generated else None
+            if first is None or getattr(first, "image", None) is None:
+                rai = getattr(first, "rai_filtered_reason", None) if first is not None else None
                 raise RuntimeError(
                     "imagen-inpaint returned no image — likely blocked by a "
                     f"safety filter (reason: {rai}). Switch the inpaint stage "
                     "to 'lama' or 'aot' for this page."
                 )
-            out_bytes = generated[0].image.image_bytes
+            out_bytes = first.image.image_bytes
             out_img = Image.open(io.BytesIO(out_bytes)).convert("RGB")
             if out_img.size != (w, h):
                 log.info(
