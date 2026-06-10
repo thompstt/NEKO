@@ -67,9 +67,9 @@ class ServerConfig(BaseSettings):
     # --- Google Cloud / Vertex AI preferences (from [gcloud] in TOML) ---
     gcloud_project: str | None = None
     gcloud_location: str = "us-central1"
-    gcloud_detect_model: str = "gemini-3.5-flash"
-    gcloud_ocr_model: str = "gemini-3.5-flash"
-    gcloud_translate_model: str = "gemini-3.5-pro"
+    gcloud_detect_model: str = "gemini-2.5-flash"
+    gcloud_ocr_model: str = "gemini-2.5-flash"
+    gcloud_translate_model: str = "gemini-2.5-pro"
     gcloud_inpaint_model: str = "imagen-3.0-capability-001"
 
     # --- Internal ---

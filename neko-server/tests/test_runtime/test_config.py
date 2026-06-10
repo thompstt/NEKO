@@ -324,9 +324,9 @@ class TestGcloudConfig:
         config = ServerConfig()
         assert config.gcloud_project is None
         assert config.gcloud_location == "us-central1"
-        assert config.gcloud_detect_model == "gemini-3.5-flash"
-        assert config.gcloud_ocr_model == "gemini-3.5-flash"
-        assert config.gcloud_translate_model == "gemini-3.5-pro"
+        assert config.gcloud_detect_model == "gemini-2.5-flash"
+        assert config.gcloud_ocr_model == "gemini-2.5-flash"
+        assert config.gcloud_translate_model == "gemini-2.5-pro"
         assert config.gcloud_inpaint_model == "imagen-3.0-capability-001"
 
     def test_loads_gcloud_section_from_toml(self, tmp_path):
@@ -335,14 +335,14 @@ class TestGcloudConfig:
             '[gcloud]\n'
             'project = "my-proj"\n'
             'location = "europe-west4"\n'
-            'translate_model = "gemini-3.5-flash"\n'
+            'translate_model = "gemini-2.5-flash"\n'
         )
         config = ServerConfig(config_path=config_file)
         assert config.gcloud_project == "my-proj"
         assert config.gcloud_location == "europe-west4"
-        assert config.gcloud_translate_model == "gemini-3.5-flash"
+        assert config.gcloud_translate_model == "gemini-2.5-flash"
         # Unspecified keys keep defaults
-        assert config.gcloud_detect_model == "gemini-3.5-flash"
+        assert config.gcloud_detect_model == "gemini-2.5-flash"
         assert config.gcloud_inpaint_model == "imagen-3.0-capability-001"
 
     def test_save_round_trips_gcloud_section(self, tmp_path):
