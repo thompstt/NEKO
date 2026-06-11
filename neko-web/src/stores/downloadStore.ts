@@ -1,7 +1,7 @@
 import { create } from "zustand";
-import { libraryDb, type LibraryPage } from "../db/libraryDb";
 import { api } from "../api/client";
-import { makeThumbnail } from "../util/thumbnails";
+import { libraryApi } from "../api/libraryClient";
+import { invalidateLibrary } from "../queryClient";
 
 const CONCURRENCY = 4;
 
@@ -24,32 +24,15 @@ interface DownloadState {
 // latest value without re-subscribing.
 let cancelled = false;
 
-/** Download one gallery image into a page record. Throws on failure. */
+/** Download one gallery image and register it in the chapter. Throws on failure.
+ *  The server inserts by galleryIndex, so a retried page lands back in its slot. */
 async function downloadOne(
   chapterId: string,
   galleryId: number,
   index: number,
 ): Promise<string> {
   const result = await api.createPageFromGallery(galleryId, index);
-  let thumb: Blob | undefined;
-  let original: Blob | undefined;
-  try {
-    original = await api.getOriginalImage(result.pageId);
-    if (original) thumb = await makeThumbnail(new File([original], "page.webp", { type: original.type }));
-  } catch {
-    /* thumbnail / original fetch best-effort */
-  }
-  const db = await libraryDb();
-  const row: LibraryPage = {
-    id: crypto.randomUUID(),
-    chapterId,
-    serverPageId: result.pageId,
-    originalBlob: original,
-    thumbnailBlob: thumb,
-    sortOrder: index, // initial placement; normalized by syncChapterPageIds
-    galleryIndex: index, // stable gallery position, survives renumbering
-  };
-  await db.put("pages", row);
+  await libraryApi.addChapterPage(chapterId, { pageId: result.pageId, galleryIndex: index });
   return result.pageId;
 }
 
@@ -79,31 +62,6 @@ async function runIndices(
   return failed;
 }
 
-/** Rewrite chapter.pageIds from current page records, ordered by sortOrder. */
-async function syncChapterPageIds(chapterId: string, renumber: boolean): Promise<void> {
-  const db = await libraryDb();
-  const pages = await db.getAllFromIndex("pages", "by-chapter", chapterId);
-  // Order by gallery position when known (stable across deletes/renumbering),
-  // falling back to sortOrder for hand-uploaded pages. This is what keeps a
-  // retried page in its correct slot even if the chapter was compacted while
-  // the failure was outstanding.
-  pages.sort((a, b) => (a.galleryIndex ?? a.sortOrder) - (b.galleryIndex ?? b.sortOrder));
-  if (renumber) {
-    for (let i = 0; i < pages.length; i++) {
-      if (pages[i].sortOrder !== i) {
-        pages[i].sortOrder = i;
-        await db.put("pages", pages[i]);
-      }
-    }
-  }
-  const ch = await db.get("chapters", chapterId);
-  if (ch) {
-    ch.pageIds = pages.map((p) => p.serverPageId);
-    ch.updatedAt = new Date();
-    await db.put("chapters", ch);
-  }
-}
-
 export const useDownloadStore = create<DownloadState>((set, get) => ({
   status: "idle",
   chapterId: null,
@@ -131,7 +89,7 @@ export const useDownloadStore = create<DownloadState>((set, get) => ({
       set((s) => ({ done: s.done + 1 })),
     );
 
-    await syncChapterPageIds(chapterId, failed.length === 0);
+    invalidateLibrary();
     set({ status: "settled", failedIndices: failed.sort((a, b) => a - b) });
   },
 
@@ -146,7 +104,7 @@ export const useDownloadStore = create<DownloadState>((set, get) => ({
     const stillFailed = await runIndices(chapterId, galleryId, failedIndices, () =>
       set((s) => ({ done: s.done + 1 })),
     );
-    await syncChapterPageIds(chapterId, stillFailed.length === 0);
+    invalidateLibrary();
     set({ status: "settled", failedIndices: stillFailed.sort((a, b) => a - b) });
   },
 
