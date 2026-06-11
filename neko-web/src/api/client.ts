@@ -12,7 +12,7 @@ import type {
   DetectionResponse, OcrResponse, TranslationResponse, ArtifactResponse,
   RunAllResponse, RunBatchResponse, StageResult, ConfigResponse, ProviderInfo, ModelInfo,
   AddModelRequest, SecretsResponse, SecretsUpdate,
-  PageEdits, FontInfo, GlossaryEntry,
+  PageEdits, FontInfo, GlossaryEntry, GalleryInfo,
 } from "./types";
 
 export class ApiError extends Error {
@@ -103,6 +103,14 @@ export const api = {
     }
     return fromApi<PageUploadResponse>(await res.json());
   },
+
+  /** GET /gallery/resolve — resolve a hitomi gallery URL/ID to metadata. */
+  resolveGallery: (url: string) =>
+    apiFetch<GalleryInfo>(`/gallery/resolve?url=${encodeURIComponent(url)}`, { method: "GET" }),
+
+  /** POST /gallery/pages — download image `index` of `galleryId`, create a page session. */
+  createPageFromGallery: (galleryId: number, index: number) =>
+    apiJson<PageUploadResponse>("/gallery/pages", "POST", { galleryId, index }),
 
   listPages: () => apiFetch<PageDetailResponse[]>("/pages", { method: "GET" }),
   getPage: (pageId: string) => apiFetch<PageDetailResponse>(`/pages/${pageId}`, { method: "GET" }),
