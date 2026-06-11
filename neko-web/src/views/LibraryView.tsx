@@ -23,11 +23,11 @@ import {
   EditSeriesDialog,
   DeleteSeriesConfirmDialog,
   type SeriesEditPatch,
+  type GallerySubmitInfo,
 } from "../components/library/LibraryDialogs";
 import { useToastStore } from "../stores/toastStore";
 import { useNavigate } from "react-router";
 import { useDownloadStore } from "../stores/downloadStore";
-import type { GallerySubmitInfo } from "../components/library/LibraryDialogs";
 
 export default function LibraryView() {
   const [series, setSeries] = useState<Series[]>([]);

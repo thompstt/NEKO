@@ -229,6 +229,8 @@ export function CreateChapterDialog({
   const [urlError, setUrlError] = useState<string | null>(null);
   // Track whether the user typed their own title so we don't clobber it.
   const titleTouched = useRef(false);
+  // Sequence counter to discard stale in-flight resolves.
+  const resolveSeq = useRef(0);
 
   // Reset everything when the dialog opens fresh.
   useEffect(() => {
@@ -246,17 +248,20 @@ export function CreateChapterDialog({
     setResolving(true);
     setUrlError(null);
     const handle = setTimeout(async () => {
+      const seq = ++resolveSeq.current;
       try {
         const info = await api.resolveGallery(trimmed);
+        if (seq !== resolveSeq.current) return;
         setGallery({ galleryId: info.galleryId, title: info.title, pageCount: info.pageCount });
         setUrlError(null);
         if (!titleTouched.current && info.title) setTitle(info.title);
       } catch (err) {
+        if (seq !== resolveSeq.current) return;
         setGallery(null);
         const status = (err as { status?: number }).status;
         setUrlError(status === 400 ? "Couldn't read that link" : "hitomi.la unreachable");
       } finally {
-        setResolving(false);
+        if (seq === resolveSeq.current) setResolving(false);
       }
     }, 500);
     return () => clearTimeout(handle);
@@ -299,6 +304,7 @@ export function CreateChapterDialog({
         placeholder="Source URL (optional — hitomi.la gallery)"
         value={url}
         onChange={(e) => setUrl(e.target.value)}
+        onKeyDown={(e) => e.key === "Enter" && handleSubmit()}
       />
       {resolving && (
         <p className="mb-3 -mt-1 font-serif italic text-[12px] text-ink-3">Reading link…</p>
