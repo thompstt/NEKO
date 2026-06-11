@@ -133,6 +133,33 @@ class TestPersistence:
         store = LibraryStore(path)
         assert store.snapshot() == LibraryTree()
 
+    async def test_mutations_round_trip(self, store, tmp_path):
+        """update_series, update_chapter, remove_page, set_pages all survive reload."""
+        s, c = await _seed(store)
+        # Mutate series name
+        await store.update_series(s.id, {"name": "Yotsuba&!"})
+        # Mutate chapter title
+        await store.update_chapter(c.id, {"title": "First Steps"})
+        # Remove page 'b'
+        await store.remove_page(c.id, "b")
+        # Replace pages entirely
+        await store.set_pages(c.id, [ChapterPageRecord(page_id="z"), ChapterPageRecord(page_id="a")])
+
+        reloaded = LibraryStore(tmp_path / "library.json")
+        tree = reloaded.snapshot()
+        assert tree.series[0].name == "Yotsuba&!"
+        assert tree.chapters[0].title == "First Steps"
+        assert [p.page_id for p in tree.chapters[0].pages] == ["z", "a"]
+
+    async def test_unicode_series_name_round_trip(self, tmp_path):
+        """Unicode series names (e.g. Japanese) must survive a UTF-8 persist/reload cycle."""
+        path = tmp_path / "library.json"
+        store = LibraryStore(path)
+        await store.create_series(name="よつば&!")
+        reloaded = LibraryStore(path)
+        tree = reloaded.snapshot()
+        assert tree.series[0].name == "よつば&!"
+
 
 class TestImport:
     async def test_import_upserts_by_id(self, store):

@@ -9,7 +9,6 @@ from __future__ import annotations
 import asyncio
 import json
 import logging
-from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
 
@@ -18,7 +17,9 @@ from neko.core.library import (
     ChapterRecord,
     LibraryTree,
     SeriesRecord,
+    _now,
 )
+from neko.pipeline._atomic import atomic_write_json
 
 log = logging.getLogger(__name__)
 
@@ -47,11 +48,7 @@ class LibraryStore:
         self._chapters = {c.id: c for c in tree.chapters}
 
     def _write(self) -> None:
-        self._path.parent.mkdir(parents=True, exist_ok=True)
-        data = self.snapshot().model_dump(mode="json")
-        tmp = self._path.with_name(self._path.name + ".tmp")
-        tmp.write_text(json.dumps(data, indent=2), encoding="utf-8")
-        tmp.replace(self._path)
+        atomic_write_json(self._path, self.snapshot().model_dump(mode="json"))
 
     # ------------------------------------------------------------------
     # Reads
@@ -86,7 +83,7 @@ class LibraryStore:
                 record = self._series[series_id]
             except KeyError:
                 raise KeyError(f"Series '{series_id}' not found")
-            updated = record.model_copy(update={**patch, "updated_at": datetime.now(timezone.utc)})
+            updated = record.model_copy(update={**patch, "updated_at": _now()})
             self._series[series_id] = updated
             self._write()
             return updated
@@ -120,7 +117,7 @@ class LibraryStore:
     async def update_chapter(self, chapter_id: str, patch: dict[str, Any]) -> ChapterRecord:
         async with self._lock:
             record = self._get_chapter(chapter_id)
-            updated = record.model_copy(update={**patch, "updated_at": datetime.now(timezone.utc)})
+            updated = record.model_copy(update={**patch, "updated_at": _now()})
             self._chapters[chapter_id] = updated
             self._write()
             return updated
@@ -163,7 +160,7 @@ class LibraryStore:
             else:
                 pos = len(entries)
             entries.insert(pos, ChapterPageRecord(page_id=page_id, gallery_index=gallery_index))
-            updated = record.model_copy(update={"pages": entries, "updated_at": datetime.now(timezone.utc)})
+            updated = record.model_copy(update={"pages": entries, "updated_at": _now()})
             self._chapters[chapter_id] = updated
             self._write()
             return updated
@@ -171,7 +168,7 @@ class LibraryStore:
     async def set_pages(self, chapter_id: str, pages: list[ChapterPageRecord]) -> ChapterRecord:
         async with self._lock:
             record = self._get_chapter(chapter_id)
-            updated = record.model_copy(update={"pages": list(pages), "updated_at": datetime.now(timezone.utc)})
+            updated = record.model_copy(update={"pages": list(pages), "updated_at": _now()})
             self._chapters[chapter_id] = updated
             self._write()
             return updated
@@ -182,7 +179,7 @@ class LibraryStore:
             if not any(p.page_id == page_id for p in record.pages):
                 raise KeyError(f"Page '{page_id}' not in chapter '{chapter_id}'")
             entries = [p for p in record.pages if p.page_id != page_id]
-            updated = record.model_copy(update={"pages": entries, "updated_at": datetime.now(timezone.utc)})
+            updated = record.model_copy(update={"pages": entries, "updated_at": _now()})
             self._chapters[chapter_id] = updated
             self._write()
             return updated
@@ -192,7 +189,15 @@ class LibraryStore:
     # ------------------------------------------------------------------
 
     async def import_tree(self, tree: LibraryTree) -> None:
-        """Idempotent upsert by id — re-running the same import is harmless."""
+        """Idempotent upsert by id — re-running the same import is harmless.
+
+        Records are upserted keyed on their ``id`` field; existing records with
+        the same id are silently overwritten.  No referential integrity is
+        enforced: chapters are NOT checked to reference an existing series.
+        This is acceptable because the payload is built from a consistent
+        IndexedDB tree on the client, so the caller guarantees coherence for
+        the one-time migration use-case.
+        """
         async with self._lock:
             for s in tree.series:
                 self._series[s.id] = s
