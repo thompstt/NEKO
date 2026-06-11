@@ -7,13 +7,14 @@
  *   - a stack of SeriesShelf components (one per series)
  *   - CreateSeriesDialog (existing component) when the CTA is clicked
  *
- * The data path is unchanged from the existing app: IndexedDB via `libraryDb`
- * for series/chapter metadata, server queries for per-page progress.
+ * Series/chapter metadata comes from the server library (react-query).
  */
 
-import { useEffect, useState, useCallback } from "react";
-import { libraryDb, type Series } from "../db/libraryDb";
-import { api } from "../api/client";
+import { useState } from "react";
+import { libraryApi } from "../api/libraryClient";
+import { invalidateLibrary } from "../queryClient";
+import { useLibrary, seriesSorted, chaptersOf, EMPTY_TREE } from "../hooks/useLibrary";
+import type { SeriesRecord as Series } from "../api/types";
 import DeskHeader from "../components/shared/DeskHeader";
 import InkButton from "../components/shared/InkButton";
 import SeriesShelf from "../components/library/SeriesShelf";
@@ -30,112 +31,71 @@ import { useNavigate } from "react-router";
 import { useDownloadStore } from "../stores/downloadStore";
 
 export default function LibraryView() {
-  const [series, setSeries] = useState<Series[]>([]);
+  const { data: tree = EMPTY_TREE } = useLibrary();
+  const series = seriesSorted(tree);
   const [showNewSeries, setShowNewSeries] = useState(false);
   const [pendingChapterSeriesId, setPendingChapterSeriesId] = useState<string | null>(null);
   const [editingSeries, setEditingSeries] = useState<Series | null>(null);
   const [deletingSeries, setDeletingSeries] = useState<Series | null>(null);
-  const [refreshKey, setRefreshKey] = useState(0);
   const toast = useToastStore((s) => s.show);
   const navigate = useNavigate();
 
-  const refresh = useCallback(() => setRefreshKey((k) => k + 1), []);
-
-  useEffect(() => {
-    let cancelled = false;
-    (async () => {
-      const db = await libraryDb();
-      const list = await db.getAll("series");
-      list.sort((a, b) => +b.updatedAt - +a.updatedAt);
-      if (!cancelled) setSeries(list);
-    })();
-    return () => { cancelled = true; };
-  }, [refreshKey]);
-
   const handleCreateSeries = async (name: string, author?: string) => {
-    const db = await libraryDb();
-    const s: Series = {
-      id: crypto.randomUUID(),
-      name,
-      author,
-      sourceLanguage: "ja",
-      targetLanguage: "en",
-      createdAt: new Date(),
-      updatedAt: new Date(),
-    };
-    await db.put("series", s);
-    refresh();
+    try {
+      await libraryApi.createSeries({ name, author });
+      invalidateLibrary();
+    } catch (err) {
+      toast(`Failed to create series: ${(err as Error).message}`, "error");
+    }
   };
 
   const handleEditSeries = async (patch: SeriesEditPatch) => {
     if (!editingSeries) return;
-    const db = await libraryDb();
-    const updated: Series = {
-      ...editingSeries,
-      name: patch.name,
-      author: patch.author,
-      notes: patch.notes,
-      sourceLanguage: patch.sourceLanguage,
-      targetLanguage: patch.targetLanguage,
-      updatedAt: new Date(),
-    };
-    await db.put("series", updated);
-    setEditingSeries(null);
-    refresh();
+    try {
+      await libraryApi.updateSeries(editingSeries.id, patch);
+    } catch (err) {
+      toast(`Failed to save series: ${(err as Error).message}`, "error");
+    } finally {
+      setEditingSeries(null);
+      invalidateLibrary();
+    }
   };
 
-  // Cascade-delete: server-side page sessions first (best effort, individual
-  // 404s ignored), then local pages, chapters, and finally the series row.
+  // Server cascades: chapters, page memberships, and page sessions.
   const handleDeleteSeries = async () => {
     if (!deletingSeries) return;
     const target = deletingSeries;
-    const db = await libraryDb();
     try {
-      const chapters = await db.getAllFromIndex("chapters", "by-series", target.id);
-      for (const ch of chapters) {
-        const pages = await db.getAllFromIndex("pages", "by-chapter", ch.id);
-        for (const p of pages) {
-          try { await api.deletePage(p.serverPageId); }
-          catch { /* server-side session may already be gone — ignore */ }
-          await db.delete("pages", p.id);
-        }
-        await db.delete("chapters", ch.id);
-      }
-      await db.delete("series", target.id);
-      toast(`Deleted “${target.name}”`, "info");
+      await libraryApi.deleteSeries(target.id);
+      toast(`Deleted "${target.name}"`, "info");
     } catch (err) {
       toast(`Failed to delete series: ${(err as Error).message}`, "error");
     } finally {
       setDeletingSeries(null);
       setEditingSeries(null);
-      refresh();
+      invalidateLibrary();
     }
   };
 
   const handleCreateChapter = async (number: number, title?: string, gallery?: GallerySubmitInfo) => {
     if (!pendingChapterSeriesId) return;
-    const db = await libraryDb();
-    const chapterId = crypto.randomUUID();
-    await db.put("chapters", {
-      id: chapterId,
-      seriesId: pendingChapterSeriesId,
-      number,
-      title,
-      pageIds: [],
-      createdAt: new Date(),
-      updatedAt: new Date(),
-    });
-    setPendingChapterSeriesId(null);
-    if (gallery) {
-      // Kick off the download in the background and jump into the chapter so
-      // the user watches tiles fill in. Errors surface as a toast.
-      useDownloadStore
-        .getState()
-        .startDownload(chapterId, gallery.galleryId, gallery.pageCount)
-        .catch((err) => toast(`Download failed: ${(err as Error).message}`, "error"));
-      navigate(`/chapter/${chapterId}`);
-    } else {
-      refresh();
+    try {
+      const chapter = await libraryApi.createChapter({
+        seriesId: pendingChapterSeriesId,
+        number,
+        title,
+      });
+      setPendingChapterSeriesId(null);
+      invalidateLibrary();
+      if (gallery) {
+        useDownloadStore
+          .getState()
+          .startDownload(chapter.id, gallery.galleryId, gallery.pageCount)
+          .catch((err) => toast(`Download failed: ${(err as Error).message}`, "error"));
+        navigate(`/chapter/${chapter.id}`);
+      }
+    } catch (err) {
+      toast(`Failed to create chapter: ${(err as Error).message}`, "error");
     }
   };
 
@@ -177,9 +137,9 @@ export default function LibraryView() {
             <SeriesShelf
               key={s.id}
               series={s}
+              chapters={chaptersOf(tree, s.id)}
               onAddChapter={setPendingChapterSeriesId}
               onEditSeries={setEditingSeries}
-              refreshTick={refreshKey}
             />
           ))}
         </div>

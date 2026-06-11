@@ -1,68 +1,47 @@
 /**
  * SeriesShelf — one wide row in the library: series header (title / author /
- * year / chapter count / "edit series") plus a horizontal strip of
- * ChapterCovers with a trailing "+ new chapter" tile.
+ * chapter count / "edit series") plus a strip of ChapterCovers with a
+ * trailing "+ new chapter" tile. Chapter metadata comes from the server
+ * library tree (passed down); per-page stage aggregates still fan out to
+ * GET /pages/{id}.
  */
 
 import { useEffect, useState } from "react";
-import type { Series, Chapter } from "../../db/libraryDb";
-import { libraryDb } from "../../db/libraryDb";
+import type { ChapterRecord, SeriesRecord, PipelineStage } from "../../api/types";
 import { api } from "../../api/client";
-import type { PipelineStage } from "../../api/types";
 import ChapterCover from "./ChapterCover";
 
 interface Props {
-  series: Series;
+  series: SeriesRecord;
+  chapters: ChapterRecord[];
   onAddChapter: (seriesId: string) => void;
-  onEditSeries: (series: Series) => void;
-  /** Bump this to force a re-fetch of chapters/aggregates (e.g. after creating a chapter). */
-  refreshTick?: number;
+  onEditSeries: (series: SeriesRecord) => void;
 }
 
-export default function SeriesShelf({ series, onAddChapter, onEditSeries, refreshTick = 0 }: Props) {
-  const [chapters, setChapters] = useState<Chapter[]>([]);
-  /** chapterId -> { pageCount, completedStages, firstPageId } */
-  const [aggregates, setAggregates] = useState<Record<string, { pageCount: number; completedStages: PipelineStage[]; firstPageId?: string }>>({});
+export default function SeriesShelf({ series, chapters, onAddChapter, onEditSeries }: Props) {
+  /** chapterId -> completed-stage union across the chapter's pages. */
+  const [aggregates, setAggregates] = useState<Record<string, PipelineStage[]>>({});
 
   useEffect(() => {
     let cancelled = false;
     (async () => {
-      const db = await libraryDb();
-      const list = await db.getAllFromIndex("chapters", "by-series", series.id);
-      list.sort((a, b) => a.number - b.number);
-      if (!cancelled) setChapters(list);
-
-      // Aggregate completed-stage union per chapter (all requests in parallel).
-      const chapterPages = await Promise.all(
-        list.map(async (c) => {
-          const pages = await db.getAllFromIndex("pages", "by-chapter", c.id);
-          pages.sort((a, b) => a.sortOrder - b.sortOrder);
-          return { chapter: c, pages };
+      const out: Record<string, PipelineStage[]> = {};
+      await Promise.all(
+        chapters.map(async (c) => {
+          const details = await Promise.all(
+            c.pages.map((p) => api.getPage(p.pageId).catch(() => null)),
+          );
+          const union = new Set<PipelineStage>();
+          for (const d of details) {
+            if (d) d.completedStages.forEach((s) => union.add(s as PipelineStage));
+          }
+          out[c.id] = [...union];
         }),
       );
-      const allDetails = await Promise.all(
-        chapterPages.flatMap(({ pages }) =>
-          pages.map((p) => api.getPage(p.serverPageId).catch(() => null)),
-        ),
-      );
-      let idx = 0;
-      const out: typeof aggregates = {};
-      for (const { chapter, pages } of chapterPages) {
-        const stagesUnion = new Set<PipelineStage>();
-        for (let i = 0; i < pages.length; i++) {
-          const detail = allDetails[idx++];
-          if (detail) detail.completedStages.forEach((s) => stagesUnion.add(s as PipelineStage));
-        }
-        out[chapter.id] = {
-          pageCount: pages.length,
-          completedStages: [...stagesUnion],
-          firstPageId: pages[0]?.serverPageId,
-        };
-      }
       if (!cancelled) setAggregates(out);
     })();
     return () => { cancelled = true; };
-  }, [series.id, refreshTick]);
+  }, [chapters]);
 
   return (
     <section>
@@ -88,19 +67,16 @@ export default function SeriesShelf({ series, onAddChapter, onEditSeries, refres
       </header>
 
       <div className="flex items-start gap-5 flex-wrap">
-        {chapters.map((c) => {
-          const agg = aggregates[c.id] ?? { pageCount: 0, completedStages: [] as PipelineStage[] };
-          return (
-            <ChapterCover
-              key={c.id}
-              seriesName={series.name}
-              chapter={c}
-              completedStages={agg.completedStages}
-              pageCount={agg.pageCount}
-              firstPageId={agg.firstPageId}
-            />
-          );
-        })}
+        {chapters.map((c) => (
+          <ChapterCover
+            key={c.id}
+            seriesName={series.name}
+            chapter={c}
+            completedStages={aggregates[c.id] ?? []}
+            pageCount={c.pages.length}
+            firstPageId={c.pages[0]?.pageId}
+          />
+        ))}
 
         {/* "+ new chapter" tile */}
         <button

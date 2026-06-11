@@ -8,7 +8,7 @@
  */
 
 import { Link } from "react-router";
-import type { Chapter } from "../../db/libraryDb"; // existing IndexedDB type
+import type { ChapterRecord as Chapter } from "../../api/types";
 import type { PipelineStage } from "../../api/types";
 import CoverPlate from "../shared/CoverPlate";
 import ProgressDots from "../shared/ProgressDots";

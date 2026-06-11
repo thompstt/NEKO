@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from "react";
 import InkButton from "../shared/InkButton";
-import type { Series } from "../../db/libraryDb";
+import type { SeriesRecord as Series } from "../../api/types";
 import { api } from "../../api/client";
 
 interface DialogProps {
