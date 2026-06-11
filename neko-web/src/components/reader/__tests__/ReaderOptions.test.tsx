@@ -41,4 +41,13 @@ describe("ReaderOptions", () => {
     fireEvent.blur(input);
     expect(useReaderStore.getState().zoomPct).toBe(800);
   });
+
+  it("restores the previous zoom when the input is cleared and blurred", () => {
+    render(<ReaderOptions />);
+    const input = screen.getByLabelText(/zoom/i) as HTMLInputElement;
+    fireEvent.change(input, { target: { value: "" } });
+    fireEvent.blur(input);
+    expect(input.value).toBe("100");
+    expect(useReaderStore.getState().zoomPct).toBe(100);
+  });
 });

@@ -7,6 +7,20 @@ import {
   type ReaderViewMode,
 } from "../../stores/readerStore";
 
+const scrollModes: [ScrollMode, string][] = [
+  ["continuous", "Continuous"],
+  ["paged", "Paged"],
+];
+const views: [ReaderViewMode, string][] = [
+  ["translated", "訳 Translated"],
+  ["original", "原 Original"],
+];
+const fits: [FitMode, string][] = [
+  ["fit-height", "Fit height"],
+  ["fit-width", "Fit width"],
+  ["actual", "Actual"],
+];
+
 function Seg({
   active,
   onClick,
@@ -48,7 +62,7 @@ export default function ReaderOptions() {
   useEffect(() => setDraft(String(zoomPct)), [zoomPct]);
 
   const commitZoom = () => {
-    const n = Number(draft);
+    const n = draft.trim() === "" ? NaN : Number(draft);
     if (!Number.isNaN(n)) {
       setFitMode("actual");
       setZoomPct(n);
@@ -56,20 +70,6 @@ export default function ReaderOptions() {
       setDraft(String(zoomPct));
     }
   };
-
-  const scrollModes: [ScrollMode, string][] = [
-    ["continuous", "Continuous"],
-    ["paged", "Paged"],
-  ];
-  const views: [ReaderViewMode, string][] = [
-    ["translated", "訳 Translated"],
-    ["original", "原 Original"],
-  ];
-  const fits: [FitMode, string][] = [
-    ["fit-height", "Fit height"],
-    ["fit-width", "Fit width"],
-    ["actual", "Actual"],
-  ];
 
   return (
     <div className="flex flex-wrap items-center justify-center gap-x-5 gap-y-2 px-6 py-2 text-paper">
