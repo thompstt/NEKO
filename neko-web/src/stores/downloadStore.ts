@@ -131,10 +131,13 @@ export const useDownloadStore = create<DownloadState>((set, get) => ({
   },
 
   retryFailed: async () => {
+    if (get().status === "running") {
+      throw new Error("A download is already in progress");
+    }
     const { chapterId, galleryId, failedIndices } = get();
     if (!chapterId || galleryId == null || failedIndices.length === 0) return;
     cancelled = false;
-    set({ status: "running" });
+    set({ status: "running", done: 0, total: failedIndices.length });
     const stillFailed = await runIndices(chapterId, galleryId, failedIndices, () =>
       set((s) => ({ done: s.done + 1 })),
     );

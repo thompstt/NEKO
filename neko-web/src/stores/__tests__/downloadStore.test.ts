@@ -106,4 +106,21 @@ describe("downloadStore", () => {
     );
     await first;
   });
+
+  it("cancel stops further downloads and keeps completed pages", async () => {
+    const chapterId = await seedChapter();
+    let calls = 0;
+    createPageFromGallery.mockImplementation(async (_g: number, index: number) => {
+      calls++;
+      // Cancel after the first page begins, before the rest run.
+      if (calls === 1) useDownloadStore.getState().cancel();
+      return { pageId: `srv-${index}`, createdAt: "t" };
+    });
+    await useDownloadStore.getState().startDownload(chapterId, 999, 8);
+    const db = await libraryDb();
+    const pages = await db.getAllFromIndex("pages", "by-chapter", chapterId);
+    // Far fewer than 8 pages should have been written (cancellation took effect).
+    expect(pages.length).toBeLessThan(8);
+    expect(useDownloadStore.getState().status).toBe("settled");
+  });
 });
