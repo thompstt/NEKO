@@ -22,12 +22,12 @@ export default function ReaderHeader({ title, current, total, visible, onExit }:
         type="button"
         aria-label="Exit reader"
         onClick={onExit}
-        className="font-serif text-[18px] leading-none text-paper/80 hover:text-hanko cursor-pointer"
+        className="font-serif text-[18px] leading-none text-paper/80 hover:text-hanko cursor-pointer select-none shrink-0 focus-visible:outline focus-visible:outline-2 focus-visible:outline-hanko focus-visible:outline-offset-2"
       >
         ✕
       </button>
-      <span className="font-serif text-[15px] truncate">{title}</span>
-      <span className="ml-auto font-serif italic text-[13px] text-paper/70 tabular-nums">
+      <span className="font-serif text-[15px] truncate min-w-0 flex-1">{title}</span>
+      <span className="ml-auto font-serif italic text-[13px] text-paper/70 tabular-nums shrink-0">
         {current + 1} / {total}
       </span>
     </header>

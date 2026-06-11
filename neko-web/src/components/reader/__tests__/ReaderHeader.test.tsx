@@ -12,4 +12,11 @@ describe("ReaderHeader", () => {
     fireEvent.click(screen.getByRole("button", { name: /exit reader/i }));
     expect(onExit).toHaveBeenCalled();
   });
+
+  it("is hidden (translated off-screen) when visible is false", () => {
+    const { container } = render(
+      <ReaderHeader title="Ch 1" current={0} total={5} visible={false} onExit={() => {}} />,
+    );
+    expect(container.firstChild).toHaveClass("-translate-y-full");
+  });
 });
