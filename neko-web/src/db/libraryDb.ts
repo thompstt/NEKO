@@ -30,6 +30,13 @@ export interface LibraryPage {
   originalBlob?: Blob;
   thumbnailBlob?: Blob;
   sortOrder: number;
+  /**
+   * For pages downloaded from a gallery, the original 0-based gallery position.
+   * Stable across renumbering (deletes, clean settles), so a page retried after
+   * the chapter was compacted still slots back into the correct place. Undefined
+   * for hand-uploaded pages.
+   */
+  galleryIndex?: number;
 }
 
 export type Page = LibraryPage;

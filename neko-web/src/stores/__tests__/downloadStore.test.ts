@@ -5,10 +5,12 @@ import { libraryDb, _resetDbForTesting } from "../../db/libraryDb";
 // Mock the api client and thumbnails so the loop runs deterministically.
 const createPageFromGallery = vi.fn();
 const getOriginalImage = vi.fn(async () => new Blob(["img"], { type: "image/webp" }));
+const deletePage = vi.fn(async (..._a: unknown[]) => undefined);
 vi.mock("../../api/client", () => ({
   api: {
     createPageFromGallery: (...a: unknown[]) => createPageFromGallery(...a),
     getOriginalImage: (...a: unknown[]) => (getOriginalImage as (...args: unknown[]) => unknown)(...a),
+    deletePage: (...a: unknown[]) => deletePage(...a),
   },
 }));
 vi.mock("../../util/thumbnails", () => ({
@@ -16,6 +18,7 @@ vi.mock("../../util/thumbnails", () => ({
 }));
 
 import { useDownloadStore } from "../downloadStore";
+import { deletePageCascade } from "../../util/deletePageCascade";
 
 async function seedChapter(): Promise<string> {
   const db = await libraryDb();
@@ -92,6 +95,35 @@ describe("downloadStore", () => {
     expect(pages.map((p) => p.serverPageId)).toEqual(["srv-0", "srv-1", "srv-2"]);
     expect(pages.map((p) => p.sortOrder)).toEqual([0, 1, 2]);
     expect(useDownloadStore.getState().failedIndices).toEqual([]);
+  });
+
+  it("retried page slots into gallery order even after the chapter was renumbered", async () => {
+    const chapterId = await seedChapter();
+    let failFirst = true;
+    createPageFromGallery.mockImplementation(async (_g: number, index: number) => {
+      if (index === 3 && failFirst) throw new Error("boom");
+      return { pageId: `srv-${index}`, createdAt: "t" };
+    });
+
+    // 5-page download; gallery index 3 fails.
+    await useDownloadStore.getState().startDownload(chapterId, 999, 5);
+    expect(useDownloadStore.getState().failedIndices).toEqual([3]);
+
+    // User deletes the first page (gallery index 0) before retrying — this
+    // compacts every remaining page's sortOrder to 0..n-1.
+    const db = await libraryDb();
+    let pages = await db.getAllFromIndex("pages", "by-chapter", chapterId);
+    await deletePageCascade(pages.find((p) => p.serverPageId === "srv-0")!);
+
+    // Retry the failed gallery index.
+    failFirst = false;
+    await useDownloadStore.getState().retryFailed();
+
+    pages = await db.getAllFromIndex("pages", "by-chapter", chapterId);
+    pages.sort((a, b) => a.sortOrder - b.sortOrder);
+    // srv-3 must land between srv-2 and srv-4, not at the end.
+    expect(pages.map((p) => p.serverPageId)).toEqual(["srv-1", "srv-2", "srv-3", "srv-4"]);
+    expect(pages.map((p) => p.sortOrder)).toEqual([0, 1, 2, 3]);
   });
 
   it("rejects a second startDownload while one is running", async () => {

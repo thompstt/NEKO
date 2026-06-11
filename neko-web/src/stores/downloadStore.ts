@@ -46,7 +46,8 @@ async function downloadOne(
     serverPageId: result.pageId,
     originalBlob: original,
     thumbnailBlob: thumb,
-    sortOrder: index, // gallery index; renumbered contiguously on clean settle
+    sortOrder: index, // initial placement; normalized by syncChapterPageIds
+    galleryIndex: index, // stable gallery position, survives renumbering
   };
   await db.put("pages", row);
   return result.pageId;
@@ -82,7 +83,11 @@ async function runIndices(
 async function syncChapterPageIds(chapterId: string, renumber: boolean): Promise<void> {
   const db = await libraryDb();
   const pages = await db.getAllFromIndex("pages", "by-chapter", chapterId);
-  pages.sort((a, b) => a.sortOrder - b.sortOrder);
+  // Order by gallery position when known (stable across deletes/renumbering),
+  // falling back to sortOrder for hand-uploaded pages. This is what keeps a
+  // retried page in its correct slot even if the chapter was compacted while
+  // the failure was outstanding.
+  pages.sort((a, b) => (a.galleryIndex ?? a.sortOrder) - (b.galleryIndex ?? b.sortOrder));
   if (renumber) {
     for (let i = 0; i < pages.length; i++) {
       if (pages[i].sortOrder !== i) {
