@@ -21,17 +21,22 @@ ProgressCallback = Callable[[float, str], None]
 # in order. Roles with a single occupant (segmenter, font_detector, render)
 # are intentionally absent — there is nothing to fall back to.
 FALLBACK_ORDER: dict[tuple[PipelineStage, str], list[str]] = {
-    (PipelineStage.DETECT, "primary"): ["rtdetr-comic"],
-    (PipelineStage.OCR, "primary"): ["manga-ocr", "paddleocr-vl"],
-    (PipelineStage.TRANSLATE, "primary"): ["deepl", "google-translate"],
-    (PipelineStage.INPAINT, "primary"): ["aot", "lama"],
+    (PipelineStage.DETECT, "primary"): ["rtdetr-comic", "gemini-detect"],
+    (PipelineStage.OCR, "primary"): ["manga-ocr", "paddleocr-vl", "gemini-ocr"],
+    (PipelineStage.TRANSLATE, "primary"): ["deepl", "google-translate", "gemini-translate"],
+    (PipelineStage.INPAINT, "primary"): ["aot", "lama", "imagen-inpaint"],
+}
+
+# Vertex AI providers share one eligibility rule: ADC + a resolvable project.
+_GCLOUD_PROVIDER_NAMES = {
+    "gemini-detect", "gemini-ocr", "gemini-translate", "imagen-inpaint",
 }
 
 
 def _provider_eligible(provider) -> tuple[bool, str | None]:
     """Return (eligible, skip_reason) for a fallback candidate.
 
-    Cloud translators require an api_key; without one, skip silently —
+    Cloud providers without credentials are skipped silently —
     `preload_with_fallback` doesn't emit a model_load_error for "no
     credentials" since that's a config issue, not a load failure worth
     toasting. Anything else is eligible.
@@ -41,6 +46,10 @@ def _provider_eligible(provider) -> tuple[bool, str | None]:
         return False, "DEEPL_API_KEY not configured"
     if name == "google-translate" and not getattr(provider, "_api_key", None):
         return False, "GOOGLE_API_KEY not configured"
+    if name in _GCLOUD_PROVIDER_NAMES:
+        from neko.providers.gcloud import vertex_eligible
+
+        return vertex_eligible(getattr(provider, "_project", None))
     return True, None
 
 

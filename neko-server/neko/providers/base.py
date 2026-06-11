@@ -81,6 +81,7 @@ class TranslatorProvider(BaseProvider):
         self,
         texts: list[RecognizedText],
         *,
+        image: bytes | None = None,
         progress: ProgressCallback | None = None,
     ) -> list[TranslatedText]: ...
 
