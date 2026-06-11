@@ -68,4 +68,13 @@ describe("ChapterView download banner", () => {
     await screen.findByText(/0 pages/); // the normal chapter stats line renders
     expect(screen.queryByText(/Downloading/)).not.toBeInTheDocument();
   });
+
+  it("shows a complete banner with dismiss button when settled with no failures", async () => {
+    useDownloadStore.setState({
+      status: "settled", chapterId: "ch1", galleryId: 1, total: 5, done: 5, failedIndices: [],
+    });
+    renderAt();
+    expect(await screen.findByText(/Download complete/)).toBeInTheDocument();
+    expect(screen.getByText(/Dismiss/)).toBeInTheDocument();
+  });
 });

@@ -27,6 +27,7 @@ import {
 import { deletePageCascade } from "../util/deletePageCascade";
 import { makeThumbnail } from "../util/thumbnails";
 import { useDownloadStore } from "../stores/downloadStore";
+import { useShallow } from "zustand/react/shallow";
 
 interface PageDetail extends Page {
   completedStages: PipelineStage[];
@@ -50,7 +51,18 @@ export default function ChapterView() {
   const [batchDone, setBatchDone] = useState<Set<string>>(new Set());
   const [batchTotal, setBatchTotal] = useState(0);
   const fileInputRef = useRef<HTMLInputElement>(null);
-  const dl = useDownloadStore();
+  const dl = useDownloadStore(
+    useShallow((s) => ({
+      status: s.status,
+      chapterId: s.chapterId,
+      done: s.done,
+      total: s.total,
+      failedIndices: s.failedIndices,
+      cancel: s.cancel,
+      retryFailed: s.retryFailed,
+      reset: s.reset,
+    })),
+  );
   const dlActive = dl.chapterId === chapterId && dl.status !== "idle";
 
   const refresh = useCallback(async () => {
@@ -79,11 +91,11 @@ export default function ChapterView() {
 
   useEffect(() => { refresh(); }, [refresh]);
 
-  // While a download targets this chapter, re-query as pages land.
+  // While a download targets this chapter, re-query as pages land (debounced).
   useEffect(() => {
-    if (dl.chapterId === chapterId && dl.status !== "idle") {
-      refresh();
-    }
+    if (dl.chapterId !== chapterId || dl.status === "idle") return;
+    const id = setTimeout(() => refresh(), 300);
+    return () => clearTimeout(id);
   }, [dl.done, dl.status, dl.chapterId, chapterId, refresh]);
 
   const handleFiles = useCallback(async (files: File[]) => {
@@ -337,9 +349,14 @@ export default function ChapterView() {
               </InkButton>
             </>
           ) : (
-            <span className="font-serif italic text-[13px] text-ink-2">
-              Download complete · {dl.total} pages
-            </span>
+            <>
+              <span className="font-serif italic text-[13px] text-ink-2">
+                Download complete · {dl.total} pages
+              </span>
+              <InkButton variant="ghost" small onClick={() => dl.reset()}>
+                Dismiss
+              </InkButton>
+            </>
           )}
         </div>
       )}
