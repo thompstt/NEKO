@@ -155,3 +155,45 @@ class TestPageMembership:
         res = await library_client.post(f"/library/chapters/{ch['id']}/pages", json={"page_id": "x", "index": 0})
         assert res.status_code == 200
         assert [p["page_id"] for p in res.json()["pages"]] == ["x", "a", "b"]
+
+
+class TestImport:
+    async def test_import_builds_tree(self, library_client):
+        payload = {
+            "series": [{
+                "id": "s1", "name": "Yotsuba", "author": "Azuma",
+                "source_language": "ja", "target_language": "en",
+                "created_at": "2026-01-01T00:00:00+00:00",
+                "updated_at": "2026-01-02T00:00:00+00:00",
+            }],
+            "chapters": [{
+                "id": "c1", "series_id": "s1", "number": 1, "title": "Intro",
+                "pages": [{"page_id": "a", "gallery_index": 0}, {"page_id": "b"}],
+                "created_at": "2026-01-01T00:00:00+00:00",
+                "updated_at": "2026-01-02T00:00:00+00:00",
+            }],
+        }
+        res = await library_client.post("/library/import", json=payload)
+        assert res.status_code == 200
+        tree = res.json()
+        assert [s["id"] for s in tree["series"]] == ["s1"]
+        assert [p["page_id"] for p in tree["chapters"][0]["pages"]] == ["a", "b"]
+
+    async def test_import_is_idempotent(self, library_client):
+        payload = {
+            "series": [{"id": "s1", "name": "X", "source_language": "ja", "target_language": "en",
+                        "created_at": "2026-01-01T00:00:00+00:00", "updated_at": "2026-01-01T00:00:00+00:00"}],
+            "chapters": [],
+        }
+        await library_client.post("/library/import", json=payload)
+        await library_client.post("/library/import", json=payload)
+        tree = (await library_client.get("/library")).json()
+        assert len(tree["series"]) == 1
+
+
+class TestEvents:
+    async def test_mutations_publish_library_changed(self, library_client):
+        queue = library_client.event_bus.subscribe()
+        await _create_series(library_client)
+        event = queue.get_nowait()
+        assert event["type"] == "library_changed"

@@ -49,6 +49,7 @@ class ServerConfig(BaseSettings):
     port: int = 8080
     model_cache_dir: str = "~/.neko/models"
     sessions_dir: str = "~/.neko/sessions"
+    library_path: str = "~/.neko/library.json"
     font_path: str | None = None
     active_providers: dict[PipelineStage, str] = {}
     gpu_concurrency: int = 1
@@ -110,7 +111,7 @@ class ServerConfig(BaseSettings):
                 toml_data = tomli.load(f)
 
         # Map flat TOML keys into data (without overriding already-set values)
-        for key in ("host", "port", "model_cache_dir", "sessions_dir", "font_path"):
+        for key in ("host", "port", "model_cache_dir", "sessions_dir", "font_path", "library_path"):
             if key in toml_data and key not in data:
                 data[key] = toml_data[key]
 

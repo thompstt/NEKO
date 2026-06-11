@@ -249,3 +249,19 @@ async def remove_page(
     _delete_sessions(sessions, [page_id])
     await _changed(event_bus)
     return record
+
+
+# ---------------------------------------------------------------------------
+# Import (one-time client migration)
+# ---------------------------------------------------------------------------
+
+
+@library_router.post("/import")
+async def import_library(
+    body: LibraryTree,
+    library: LibraryStore = Depends(get_library),
+    event_bus: EventBus = Depends(get_event_bus),
+) -> LibraryTree:
+    await library.import_tree(body)
+    await _changed(event_bus)
+    return library.snapshot()

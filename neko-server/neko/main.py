@@ -12,6 +12,7 @@ log = logging.getLogger(__name__)
 
 from fastapi import APIRouter, FastAPI
 from fastapi.middleware.cors import CORSMiddleware
+from starlette.exceptions import HTTPException as StarletteHTTPException
 from starlette.middleware.base import BaseHTTPMiddleware
 from starlette.responses import JSONResponse
 from starlette.staticfiles import StaticFiles
@@ -22,7 +23,9 @@ from neko.api.config import config_router
 from neko.api.events import events_router
 from neko.api.fonts import fonts_router
 from neko.api.gallery import gallery_router
+from neko.api.library import library_router
 from neko.runtime.config import ServerConfig
+from neko.runtime.library_store import LibraryStore
 from neko.runtime.event_bus import EventBus
 from neko.runtime.model_registry import ModelRegistry
 from neko.runtime.download_manager import DownloadManager
@@ -51,6 +54,16 @@ class AuthMiddleware(BaseHTTPMiddleware):
         if auth == f"Bearer {self.token}":
             return await call_next(request)
         return JSONResponse(status_code=401, content={"detail": "Unauthorized"})
+
+
+class _SpaStaticFiles(StaticFiles):
+    async def get_response(self, path: str, scope):
+        try:
+            return await super().get_response(path, scope)
+        except StarletteHTTPException as exc:
+            if exc.status_code == 404:
+                return await super().get_response("index.html", scope)
+            raise
 
 
 # ---------------------------------------------------------------------------
@@ -87,6 +100,7 @@ def create_app(config_path=None, env_file=None) -> FastAPI:
         registry = ProviderRegistry(event_bus)
         sessions = SessionManager(Path(config.sessions_dir).expanduser())
         sessions.hydrate()
+        library = LibraryStore(Path(config.library_path).expanduser())
         scheduler = PipelineScheduler(
             registry,
             sessions,
@@ -281,6 +295,7 @@ def create_app(config_path=None, env_file=None) -> FastAPI:
         app.state.event_bus = event_bus
         app.state.registry = registry
         app.state.sessions = sessions
+        app.state.library = library
         app.state.scheduler = scheduler
         app.state.model_registry = model_registry
         app.state.download_manager = download_manager
@@ -310,6 +325,7 @@ def create_app(config_path=None, env_file=None) -> FastAPI:
     api.include_router(events_router)
     api.include_router(fonts_router)
     api.include_router(gallery_router)
+    api.include_router(library_router)
     app.include_router(api)
 
     # Legacy routes (backward compat for Swift client)
@@ -320,9 +336,11 @@ def create_app(config_path=None, env_file=None) -> FastAPI:
     app.include_router(fonts_router)
     app.include_router(gallery_router)
 
-    # Serve web frontend if built (neko-server/neko/main.py -> repo root / neko-web/dist)
+    # Serve web frontend if built (neko-server/neko/main.py -> repo root / neko-web/dist).
+    # Unknown paths fall back to index.html so client-side routes survive a
+    # refresh / deep link on another device.
     _static = Path(__file__).resolve().parent.parent.parent / "neko-web" / "dist"
     if _static.is_dir():
-        app.mount("/", StaticFiles(directory=str(_static), html=True))
+        app.mount("/", _SpaStaticFiles(directory=str(_static), html=True))
 
     return app
