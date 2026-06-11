@@ -1,6 +1,7 @@
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import InkButton from "../shared/InkButton";
 import type { Series } from "../../db/libraryDb";
+import { api } from "../../api/client";
 
 interface DialogProps {
   open: boolean;
@@ -208,20 +209,72 @@ export function DeleteSeriesConfirmDialog({
   );
 }
 
+export interface GallerySubmitInfo {
+  galleryId: number;
+  pageCount: number;
+}
+
 export function CreateChapterDialog({
   open,
   onClose,
   onSubmit,
-}: DialogProps & { onSubmit: (number: number, title?: string) => void }) {
+}: DialogProps & {
+  onSubmit: (number: number, title?: string, gallery?: GallerySubmitInfo) => void;
+}) {
   const [number, setNumber] = useState("1");
   const [title, setTitle] = useState("");
+  const [url, setUrl] = useState("");
+  const [resolving, setResolving] = useState(false);
+  const [gallery, setGallery] = useState<{ galleryId: number; title: string; pageCount: number } | null>(null);
+  const [urlError, setUrlError] = useState<string | null>(null);
+  // Track whether the user typed their own title so we don't clobber it.
+  const titleTouched = useRef(false);
+  // Sequence counter to discard stale in-flight resolves.
+  const resolveSeq = useRef(0);
+
+  // Reset everything when the dialog opens fresh.
+  useEffect(() => {
+    if (open) {
+      setNumber("1"); setTitle(""); setUrl("");
+      setGallery(null); setUrlError(null); setResolving(false);
+      titleTouched.current = false;
+    }
+  }, [open]);
+
+  // Debounced resolve when the URL changes.
+  useEffect(() => {
+    const trimmed = url.trim();
+    if (!trimmed) { setGallery(null); setUrlError(null); setResolving(false); return; }
+    setResolving(true);
+    setUrlError(null);
+    const handle = setTimeout(async () => {
+      const seq = ++resolveSeq.current;
+      try {
+        const info = await api.resolveGallery(trimmed);
+        if (seq !== resolveSeq.current) return;
+        setGallery({ galleryId: info.galleryId, title: info.title, pageCount: info.pageCount });
+        setUrlError(null);
+        if (!titleTouched.current && info.title) setTitle(info.title);
+      } catch (err) {
+        if (seq !== resolveSeq.current) return;
+        setGallery(null);
+        const status = (err as { status?: number }).status;
+        setUrlError(status === 400 ? "Couldn't read that link" : "hitomi.la unreachable");
+      } finally {
+        if (seq === resolveSeq.current) setResolving(false);
+      }
+    }, 500);
+    return () => clearTimeout(handle);
+  }, [url]);
 
   const handleSubmit = () => {
     const num = parseFloat(number);
     if (isNaN(num)) return;
-    onSubmit(num, title.trim() || undefined);
-    setNumber("1");
-    setTitle("");
+    onSubmit(
+      num,
+      title.trim() || undefined,
+      gallery ? { galleryId: gallery.galleryId, pageCount: gallery.pageCount } : undefined,
+    );
     onClose();
   };
 
@@ -243,9 +296,27 @@ export function CreateChapterDialog({
         className={inputClass}
         placeholder="Title (optional)"
         value={title}
-        onChange={(e) => setTitle(e.target.value)}
+        onChange={(e) => { titleTouched.current = true; setTitle(e.target.value); }}
         onKeyDown={(e) => e.key === "Enter" && handleSubmit()}
       />
+      <input
+        className={inputClass}
+        placeholder="Source URL (optional — hitomi.la gallery)"
+        value={url}
+        onChange={(e) => setUrl(e.target.value)}
+        onKeyDown={(e) => e.key === "Enter" && handleSubmit()}
+      />
+      {resolving && (
+        <p className="mb-3 -mt-1 font-serif italic text-[12px] text-ink-3">Reading link…</p>
+      )}
+      {gallery && !resolving && (
+        <p className="mb-3 -mt-1 font-serif italic text-[12px] text-ink-2">
+          "{gallery.title}" · {gallery.pageCount} pages
+        </p>
+      )}
+      {urlError && !resolving && (
+        <p className="mb-3 -mt-1 font-serif italic text-[12px] text-hanko-dk">{urlError}</p>
+      )}
       <div className="flex justify-end gap-2 mt-4">
         <InkButton variant="ghost" small onClick={onClose}>
           cancel

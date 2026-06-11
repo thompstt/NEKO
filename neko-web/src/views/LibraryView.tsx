@@ -23,8 +23,11 @@ import {
   EditSeriesDialog,
   DeleteSeriesConfirmDialog,
   type SeriesEditPatch,
+  type GallerySubmitInfo,
 } from "../components/library/LibraryDialogs";
 import { useToastStore } from "../stores/toastStore";
+import { useNavigate } from "react-router";
+import { useDownloadStore } from "../stores/downloadStore";
 
 export default function LibraryView() {
   const [series, setSeries] = useState<Series[]>([]);
@@ -34,6 +37,7 @@ export default function LibraryView() {
   const [deletingSeries, setDeletingSeries] = useState<Series | null>(null);
   const [refreshKey, setRefreshKey] = useState(0);
   const toast = useToastStore((s) => s.show);
+  const navigate = useNavigate();
 
   const refresh = useCallback(() => setRefreshKey((k) => k + 1), []);
 
@@ -108,11 +112,12 @@ export default function LibraryView() {
     }
   };
 
-  const handleCreateChapter = async (number: number, title?: string) => {
+  const handleCreateChapter = async (number: number, title?: string, gallery?: GallerySubmitInfo) => {
     if (!pendingChapterSeriesId) return;
     const db = await libraryDb();
+    const chapterId = crypto.randomUUID();
     await db.put("chapters", {
-      id: crypto.randomUUID(),
+      id: chapterId,
       seriesId: pendingChapterSeriesId,
       number,
       title,
@@ -121,7 +126,17 @@ export default function LibraryView() {
       updatedAt: new Date(),
     });
     setPendingChapterSeriesId(null);
-    refresh();
+    if (gallery) {
+      // Kick off the download in the background and jump into the chapter so
+      // the user watches tiles fill in. Errors surface as a toast.
+      useDownloadStore
+        .getState()
+        .startDownload(chapterId, gallery.galleryId, gallery.pageCount)
+        .catch((err) => toast(`Download failed: ${(err as Error).message}`, "error"));
+      navigate(`/chapter/${chapterId}`);
+    } else {
+      refresh();
+    }
   };
 
   return (

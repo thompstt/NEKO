@@ -66,6 +66,14 @@ export interface PageUploadResponse {
   createdAt: string;
 }
 
+export interface GalleryInfo {
+  galleryId: number;
+  title: string;
+  titleJapanese: string | null;
+  language: string | null;
+  pageCount: number;
+}
+
 export interface PageDetailResponse {
   pageId: string;
   createdAt: string;

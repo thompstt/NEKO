@@ -25,25 +25,12 @@ import {
   type ChapterEditPatch,
 } from "../components/library/LibraryDialogs";
 import { deletePageCascade } from "../util/deletePageCascade";
+import { makeThumbnail } from "../util/thumbnails";
+import { useDownloadStore } from "../stores/downloadStore";
+import { useShallow } from "zustand/react/shallow";
 
 interface PageDetail extends Page {
   completedStages: PipelineStage[];
-}
-
-function makeThumbnail(file: File): Promise<Blob> {
-  return new Promise((resolve, reject) => {
-    const img = new Image();
-    img.onload = () => {
-      const canvas = document.createElement("canvas");
-      const scale = 200 / img.width;
-      canvas.width = 200;
-      canvas.height = img.height * scale;
-      canvas.getContext("2d")!.drawImage(img, 0, 0, canvas.width, canvas.height);
-      canvas.toBlob((b) => (b ? resolve(b) : reject(new Error("canvas.toBlob returned null"))), "image/jpeg", 0.7);
-    };
-    img.onerror = () => reject(new Error("image decode failed"));
-    img.src = URL.createObjectURL(file);
-  });
 }
 
 export default function ChapterView() {
@@ -64,6 +51,19 @@ export default function ChapterView() {
   const [batchDone, setBatchDone] = useState<Set<string>>(new Set());
   const [batchTotal, setBatchTotal] = useState(0);
   const fileInputRef = useRef<HTMLInputElement>(null);
+  const dl = useDownloadStore(
+    useShallow((s) => ({
+      status: s.status,
+      chapterId: s.chapterId,
+      done: s.done,
+      total: s.total,
+      failedIndices: s.failedIndices,
+      cancel: s.cancel,
+      retryFailed: s.retryFailed,
+      reset: s.reset,
+    })),
+  );
+  const dlActive = dl.chapterId === chapterId && dl.status !== "idle";
 
   const refresh = useCallback(async () => {
     if (!chapterId) return;
@@ -90,6 +90,13 @@ export default function ChapterView() {
   }, [chapterId]);
 
   useEffect(() => { refresh(); }, [refresh]);
+
+  // While a download targets this chapter, re-query as pages land (debounced).
+  useEffect(() => {
+    if (dl.chapterId !== chapterId || dl.status === "idle") return;
+    const id = setTimeout(() => refresh(), 300);
+    return () => clearTimeout(id);
+  }, [dl.done, dl.status, dl.chapterId, chapterId, refresh]);
 
   const handleFiles = useCallback(async (files: File[]) => {
     if (!chapterId || files.length === 0) return;
@@ -316,6 +323,43 @@ export default function ChapterView() {
           <InkButton variant="primary" onClick={openFirstPage}>Open workspace</InkButton>
         </div>
       </div>
+
+      {dlActive && (
+        <div className="px-10 py-2 bg-cream border-b border-ink-3/20 flex items-center justify-between">
+          {dl.status === "running" ? (
+            <>
+              <span className="font-serif italic text-[13px] text-ink-2">
+                Downloading {dl.done}/{dl.total} pages…
+              </span>
+              <InkButton variant="ghost" small onClick={() => dl.cancel()}>
+                Cancel
+              </InkButton>
+            </>
+          ) : dl.failedIndices.length > 0 ? (
+            <>
+              <span className="font-serif italic text-[13px] text-hanko-dk">
+                {dl.failedIndices.length} page{dl.failedIndices.length === 1 ? "" : "s"} failed
+              </span>
+              <InkButton
+                variant="ghost"
+                small
+                onClick={() => dl.retryFailed().then(() => refresh())}
+              >
+                Retry
+              </InkButton>
+            </>
+          ) : (
+            <>
+              <span className="font-serif italic text-[13px] text-ink-2">
+                Download complete · {dl.total} pages
+              </span>
+              <InkButton variant="ghost" small onClick={() => dl.reset()}>
+                Dismiss
+              </InkButton>
+            </>
+          )}
+        </div>
+      )}
 
       <main className="px-10 pt-6 pb-15 overflow-auto flex-1">
         <div className="grid gap-6" style={{ gridTemplateColumns: "repeat(auto-fill, minmax(170px, 1fr))" }}>

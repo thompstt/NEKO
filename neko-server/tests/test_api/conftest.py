@@ -90,3 +90,20 @@ async def pages_client_with_state(tmp_path, sample_image_bytes):
     transport = ASGITransport(app=app)
     async with AsyncClient(transport=transport, base_url="http://test") as c:
         yield c, sessions
+
+
+@pytest.fixture
+async def gallery_client(tmp_path, sample_image_bytes):
+    """Client + app for gallery-router tests (exposes app to install a mock http client)."""
+    from neko.api.gallery import gallery_router
+
+    event_bus = EventBus()
+    registry = ProviderRegistry(event_bus)
+    sessions = SessionManager(tmp_path)
+    scheduler = PipelineScheduler(registry, sessions, event_bus=event_bus)
+
+    app = _build_test_app(sessions, scheduler, registry, event_bus)
+    app.include_router(gallery_router)
+    transport = ASGITransport(app=app)
+    async with AsyncClient(transport=transport, base_url="http://test") as c:
+        yield c, app
