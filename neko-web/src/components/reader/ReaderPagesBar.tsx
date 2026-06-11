@@ -23,15 +23,15 @@ export default function ReaderPagesBar({ pages, current, onJump }: Props) {
   return (
     <div className="flex items-center gap-3 px-4 py-2 bg-ink/90 border-t border-paper/10">
       <div className="flex gap-1.5 overflow-x-auto flex-1 min-w-0">
-        {pages.map((p) => (
+        {pages.map((p, i) => (
           <button
             key={p.pageId}
             type="button"
             aria-label={`Go to page ${p.sortOrder + 1}`}
-            onClick={() => onJump(p.sortOrder)}
+            onClick={() => onJump(i)}
             className={cn(
               "shrink-0 w-12 rounded-[2px] overflow-hidden border cursor-pointer focus-visible:outline focus-visible:outline-2 focus-visible:outline-hanko focus-visible:outline-offset-2",
-              p.sortOrder === current ? "border-hanko" : "border-paper/20 hover:border-paper/50",
+              i === current ? "border-hanko" : "border-paper/20 hover:border-paper/50",
             )}
           >
             <PageThumb pageId={p.pageId} />

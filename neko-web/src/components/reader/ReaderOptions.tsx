@@ -39,7 +39,7 @@ function Seg({
       aria-pressed={active}
       onClick={onClick}
       className={cn(
-        "px-2.5 py-1 font-serif text-[12px] rounded-sm cursor-pointer transition-colors",
+        "px-2.5 py-1 font-serif text-[12px] rounded-sm cursor-pointer transition-colors focus-visible:outline focus-visible:outline-2 focus-visible:outline-hanko focus-visible:outline-offset-2",
         active ? "bg-hanko text-paper" : "text-paper/70 hover:text-paper",
       )}
     >

@@ -37,6 +37,7 @@ export default function ReaderView() {
   const [containerSize, setContainerSize] = useState({ width: 800, height: 600 });
   const [refNatural, setRefNatural] = useState({ width: 0, height: 0 });
   const bottomPinned = useRef(false);
+  const jumpRequested = useRef(false);
   const containerRef = useRef<HTMLDivElement>(null);
   const scrollRef = useRef<HTMLDivElement>(null);
   const pageRefs = useRef<(HTMLDivElement | null)[]>([]);
@@ -62,7 +63,7 @@ export default function ReaderView() {
             const d = await api.getPage(r.serverPageId);
             renderDone = (d.completedStages ?? []).includes("render");
           } catch {
-            renderDone = false;
+            // page detail unavailable -> treat as not rendered
           }
           return { pageId: r.serverPageId, sortOrder: r.sortOrder, renderDone };
         }),
@@ -71,6 +72,7 @@ export default function ReaderView() {
       setPages(infos);
       const idx = infos.findIndex((p) => p.pageId === pageId);
       setCurrent(idx >= 0 ? idx : 0);
+      jumpRequested.current = true; // scroll to the entry page on open (continuous)
     })();
     return () => {
       cancelled = true;
@@ -164,9 +166,13 @@ export default function ReaderView() {
     return () => io.disconnect();
   }, [scrollMode, pages.length]);
 
-  // ---- Paged: scroll the current page into view on change ----
+  // ---- Continuous: scroll to the current page only on a requested jump ----
+  // (thumbnail/jump-input/open). Observer-driven `current` updates from free
+  // scrolling must NOT scrollIntoView, or they'd yank the viewport.
   useEffect(() => {
     if (scrollMode !== "continuous") return;
+    if (!jumpRequested.current) return;
+    jumpRequested.current = false;
     pageRefs.current[current]?.scrollIntoView({ block: "start" });
   }, [current, scrollMode]);
 
@@ -260,7 +266,7 @@ export default function ReaderView() {
         <div className="bg-ink/90 border-t border-paper/10">
           <ReaderOptions />
         </div>
-        <ReaderPagesBar pages={pages} current={current} onJump={(i) => setCurrent(i)} />
+        <ReaderPagesBar pages={pages} current={current} onJump={(i) => { jumpRequested.current = true; setCurrent(i); }} />
       </div>
     </div>
   );
