@@ -123,7 +123,7 @@ webp only — `haswebp` is always true upstream, and Pillow reads webp.
 | File | Responsibility |
 |---|---|
 | `src/stores/downloadStore.ts` | zustand store + module-level download runner (survives navigation). |
-| `src/lib/thumbnails.ts` | `makeThumbnail` extracted from `ChapterView` (no behavior change), shared by view and store. |
+| `src/util/thumbnails.ts` | `makeThumbnail` extracted from `ChapterView` (no behavior change), shared by view and store. |
 
 ### Modified files
 | File | Change |
