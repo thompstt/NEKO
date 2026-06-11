@@ -10,11 +10,13 @@
  * Series/chapter metadata comes from the server library (react-query).
  */
 
-import { useState } from "react";
+import { useState, useMemo } from "react";
 import { libraryApi } from "../api/libraryClient";
 import { invalidateLibrary } from "../queryClient";
-import { useLibrary, seriesSorted, chaptersOf, EMPTY_TREE } from "../hooks/useLibrary";
-import type { SeriesRecord as Series } from "../api/types";
+import { useLibrary, seriesSorted, chaptersBySeries, EMPTY_TREE } from "../hooks/useLibrary";
+import type { SeriesRecord as Series, ChapterRecord } from "../api/types";
+
+const NO_CHAPTERS: ChapterRecord[] = [];
 import DeskHeader from "../components/shared/DeskHeader";
 import InkButton from "../components/shared/InkButton";
 import SeriesShelf from "../components/library/SeriesShelf";
@@ -33,6 +35,7 @@ import { useDownloadStore } from "../stores/downloadStore";
 export default function LibraryView() {
   const { data: tree = EMPTY_TREE } = useLibrary();
   const series = seriesSorted(tree);
+  const bySeries = useMemo(() => chaptersBySeries(tree), [tree]);
   const [showNewSeries, setShowNewSeries] = useState(false);
   const [pendingChapterSeriesId, setPendingChapterSeriesId] = useState<string | null>(null);
   const [editingSeries, setEditingSeries] = useState<Series | null>(null);
@@ -53,11 +56,11 @@ export default function LibraryView() {
     if (!editingSeries) return;
     try {
       await libraryApi.updateSeries(editingSeries.id, patch);
+      invalidateLibrary();
     } catch (err) {
       toast(`Failed to save series: ${(err as Error).message}`, "error");
     } finally {
       setEditingSeries(null);
-      invalidateLibrary();
     }
   };
 
@@ -137,7 +140,7 @@ export default function LibraryView() {
             <SeriesShelf
               key={s.id}
               series={s}
-              chapters={chaptersOf(tree, s.id)}
+              chapters={bySeries[s.id] ?? NO_CHAPTERS}
               onAddChapter={setPendingChapterSeriesId}
               onEditSeries={setEditingSeries}
             />

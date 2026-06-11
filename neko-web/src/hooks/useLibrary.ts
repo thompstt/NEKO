@@ -28,6 +28,14 @@ export function chaptersOf(tree: LibraryTree, seriesId: string): ChapterRecord[]
     .sort((a, b) => a.number - b.number);
 }
 
+/** Chapters grouped by series id, each list sorted by chapter number. */
+export function chaptersBySeries(tree: LibraryTree): Record<string, ChapterRecord[]> {
+  const out: Record<string, ChapterRecord[]> = {};
+  for (const c of tree.chapters) (out[c.seriesId] ??= []).push(c);
+  for (const list of Object.values(out)) list.sort((a, b) => a.number - b.number);
+  return out;
+}
+
 export function chapterById(tree: LibraryTree, chapterId: string): ChapterRecord | undefined {
   return tree.chapters.find((c) => c.id === chapterId);
 }

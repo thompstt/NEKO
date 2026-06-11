@@ -1,6 +1,6 @@
 import { describe, it, expect } from "vitest";
 import {
-  seriesSorted, chaptersOf, chapterById, chapterOfPage, pagesOf, EMPTY_TREE,
+  seriesSorted, chaptersOf, chaptersBySeries, chapterById, chapterOfPage, pagesOf, EMPTY_TREE,
 } from "../useLibrary";
 import type { LibraryTree } from "../../api/types";
 
@@ -50,5 +50,22 @@ describe("library selectors", () => {
 
   it("EMPTY_TREE is empty", () => {
     expect(EMPTY_TREE).toEqual({ series: [], chapters: [] });
+  });
+});
+
+describe("chaptersBySeries", () => {
+  it("groups chapters by seriesId and sorts each list by number", () => {
+    const result = chaptersBySeries(tree);
+    expect(Object.keys(result)).toEqual(["s1"]);
+    expect(result["s1"].map((c) => c.id)).toEqual(["c1", "c2"]);
+  });
+
+  it("series with no chapters are absent from the record", () => {
+    const result = chaptersBySeries(tree);
+    expect("s2" in result).toBe(false);
+  });
+
+  it("returns empty record for EMPTY_TREE", () => {
+    expect(chaptersBySeries(EMPTY_TREE)).toEqual({});
   });
 });
