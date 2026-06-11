@@ -351,6 +351,17 @@ export default function WorkspaceView() {
           { label: `Chapter`, italic: true, to: chapterId ? `/chapter/${chapterId}` : undefined },
           { label: `p. ${String(pageSortOrder + 1).padStart(3, "0")}`, muted: true },
         ]}
+        right={
+          <button
+            type="button"
+            onClick={() => navigate(`/reader/${pageId}`)}
+            disabled={!pageId}
+            title="Read this chapter"
+            className="font-serif text-[14px] text-ink-2 hover:text-hanko cursor-pointer disabled:opacity-40 bg-transparent border-0"
+          >
+            Read ▸
+          </button>
+        }
       />
 
       <DisconnectBanner />

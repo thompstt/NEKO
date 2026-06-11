@@ -24,6 +24,7 @@ import LibraryView from "./views/LibraryView";
 import ChapterView from "./views/ChapterView";
 import WorkspaceView from "./views/WorkspaceView";
 import SettingsView from "./views/SettingsView";
+import ReaderView from "./views/ReaderView";
 
 import Toast from "./components/overlays/Toast";
 import CommandPalette, { type Command } from "./components/overlays/CommandPalette";
@@ -63,6 +64,7 @@ export default function App() {
         <Route path="/" element={<LibraryView />} />
         <Route path="/chapter/:chapterId" element={<ChapterView />} />
         <Route path="/workspace/:pageId" element={<WorkspaceView />} />
+        <Route path="/reader/:pageId" element={<ReaderView />} />
         <Route path="/settings/:tab?" element={<SettingsView />} />
       </Routes>
 
