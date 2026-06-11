@@ -189,6 +189,9 @@ export default function ReaderView() {
     [current, pages.length],
   );
 
+  // Latch the first measured page's natural size as the fit reference. Manga
+  // pages in a chapter share dimensions, so all pages render at the same width;
+  // differently-sized pages use this same reference by design (v1).
   const onNaturalSize = useCallback((size: { width: number; height: number }) => {
     setRefNatural((prev) => (prev.width === 0 ? size : prev));
   }, []);
@@ -251,6 +254,7 @@ export default function ReaderView() {
         }}
         onMouseLeave={() => {
           bottomPinned.current = false;
+          setBottomVisible(false);
         }}
       >
         <div className="bg-ink/90 border-t border-paper/10">
