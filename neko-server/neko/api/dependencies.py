@@ -24,3 +24,8 @@ def get_event_bus(request: Request) -> EventBus:
 def get_model_registry(request: Request):
     from neko.runtime.model_registry import ModelRegistry
     return request.app.state.model_registry
+
+
+def get_library(request: Request):
+    from neko.runtime.library_store import LibraryStore  # noqa: F401 (typing only)
+    return request.app.state.library

@@ -1,0 +1,141 @@
+"""Library API — series/chapter structure stored server-side.
+
+Deletes cascade: removing a series or chapter also deletes the member page
+sessions from the SessionManager (best-effort per page; already-gone sessions
+are skipped). Every mutation publishes ``library_changed`` so other connected
+clients refetch.
+"""
+from __future__ import annotations
+
+import logging
+
+from fastapi import APIRouter, Depends, HTTPException, status
+from pydantic import BaseModel
+
+from neko.api.dependencies import get_event_bus, get_library, get_sessions
+from neko.core.library import ChapterPageRecord, ChapterRecord, LibraryTree, SeriesRecord
+from neko.pipeline.session import SessionManager
+from neko.runtime.event_bus import EventBus
+from neko.runtime.library_store import LibraryStore
+
+log = logging.getLogger(__name__)
+
+library_router = APIRouter(prefix="/library", tags=["library"])
+
+
+# ---------------------------------------------------------------------------
+# Request bodies
+# ---------------------------------------------------------------------------
+
+
+class SeriesCreate(BaseModel):
+    name: str
+    author: str | None = None
+    notes: str | None = None
+    source_language: str = "ja"
+    target_language: str = "en"
+
+
+class SeriesPatch(BaseModel):
+    name: str
+    author: str | None = None
+    notes: str | None = None
+    source_language: str = "ja"
+    target_language: str = "en"
+
+
+class ChapterCreate(BaseModel):
+    series_id: str
+    number: float
+    title: str | None = None
+
+
+class ChapterPatch(BaseModel):
+    number: float
+    title: str | None = None
+
+
+class PageAdd(BaseModel):
+    page_id: str
+    gallery_index: int | None = None
+    index: int | None = None
+
+
+class PagesReplace(BaseModel):
+    pages: list[ChapterPageRecord]
+
+
+# ---------------------------------------------------------------------------
+# Helpers
+# ---------------------------------------------------------------------------
+
+
+def _delete_sessions(sessions: SessionManager, page_ids: list[str]) -> None:
+    """Best-effort session cleanup — a half-deleted chapter must not wedge."""
+    for page_id in page_ids:
+        try:
+            sessions.delete(page_id)
+        except KeyError:
+            pass
+        except Exception as exc:
+            log.warning("Failed to delete session %s during cascade: %s", page_id, exc)
+
+
+async def _changed(event_bus: EventBus) -> None:
+    await event_bus.publish("library_changed", {})
+
+
+# ---------------------------------------------------------------------------
+# Tree
+# ---------------------------------------------------------------------------
+
+
+@library_router.get("")
+async def get_tree(library: LibraryStore = Depends(get_library)) -> LibraryTree:
+    return library.snapshot()
+
+
+# ---------------------------------------------------------------------------
+# Series
+# ---------------------------------------------------------------------------
+
+
+@library_router.post("/series", status_code=status.HTTP_201_CREATED)
+async def create_series(
+    body: SeriesCreate,
+    library: LibraryStore = Depends(get_library),
+    event_bus: EventBus = Depends(get_event_bus),
+) -> SeriesRecord:
+    record = await library.create_series(**body.model_dump())
+    await _changed(event_bus)
+    return record
+
+
+@library_router.patch("/series/{series_id}")
+async def update_series(
+    series_id: str,
+    body: SeriesPatch,
+    library: LibraryStore = Depends(get_library),
+    event_bus: EventBus = Depends(get_event_bus),
+) -> SeriesRecord:
+    try:
+        record = await library.update_series(series_id, body.model_dump())
+    except KeyError:
+        raise HTTPException(status_code=404, detail=f"Series '{series_id}' not found")
+    await _changed(event_bus)
+    return record
+
+
+@library_router.delete("/series/{series_id}", status_code=status.HTTP_204_NO_CONTENT)
+async def delete_series(
+    series_id: str,
+    library: LibraryStore = Depends(get_library),
+    sessions: SessionManager = Depends(get_sessions),
+    event_bus: EventBus = Depends(get_event_bus),
+) -> None:
+    try:
+        page_ids = await library.delete_series(series_id)
+    except KeyError:
+        raise HTTPException(status_code=404, detail=f"Series '{series_id}' not found")
+    _delete_sessions(sessions, page_ids)
+    await _changed(event_bus)
