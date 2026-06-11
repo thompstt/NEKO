@@ -72,7 +72,7 @@ async def test_create_page_downloads_and_creates_session(gallery_client):
         if path.endswith("1234567.js"):
             return httpx.Response(200, text=GALLERY_JS)
         # image request
-        return httpx.Response(200, content=b"\\x89PNGdata")
+        return httpx.Response(200, content=b"\x89PNGdata")
 
     _install_mock_client(app, handler)
     resp = await client.post("/gallery/pages", json={"gallery_id": 1234567, "index": 0})

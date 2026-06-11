@@ -65,19 +65,22 @@ async def create_page_from_gallery(
     """Download one gallery image and create a page session from it."""
     client = _get_http_client(request)
     try:
-        info = await hitomi.fetch_gallery_info(body.gallery_id, client=client)
+        try:
+            info = await hitomi.fetch_gallery_info(body.gallery_id, client=client)
+        except hitomi.HitomiError as exc:
+            raise HTTPException(status_code=502, detail=str(exc))
+
         if body.index < 0 or body.index >= len(info.files):
             raise HTTPException(
                 status_code=404,
                 detail=f"index {body.index} out of range (0..{len(info.files) - 1})",
             )
-        gg = await hitomi.fetch_gg_context(client=client)
+
         try:
+            gg = await hitomi.fetch_gg_context(client=client)
             image = await hitomi.download_image(info.files[body.index], gg, client=client)
         except hitomi.HitomiError as exc:
             raise HTTPException(status_code=502, detail=str(exc))
-    except hitomi.HitomiError as exc:
-        raise HTTPException(status_code=502, detail=str(exc))
     finally:
         await client.aclose()
 
