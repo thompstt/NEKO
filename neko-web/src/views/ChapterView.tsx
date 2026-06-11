@@ -8,7 +8,6 @@
 
 import { useCallback, useEffect, useRef, useState } from "react";
 import { useNavigate, useParams } from "react-router";
-import { libraryDb, type Chapter, type LibraryPage, type Page } from "../db/libraryDb";
 import { api } from "../api/client";
 import type { PipelineStage } from "../api/types";
 import { useToastStore } from "../stores/toastStore";
@@ -24,12 +23,13 @@ import {
   DeleteChapterConfirmDialog,
   type ChapterEditPatch,
 } from "../components/library/LibraryDialogs";
-import { deletePageCascade } from "../util/deletePageCascade";
-import { makeThumbnail } from "../util/thumbnails";
+import { libraryApi } from "../api/libraryClient";
+import { invalidateLibrary } from "../queryClient";
+import { useLibrary, chapterById, pagesOf, EMPTY_TREE, type PageRef } from "../hooks/useLibrary";
 import { useDownloadStore } from "../stores/downloadStore";
 import { useShallow } from "zustand/react/shallow";
 
-interface PageDetail extends Page {
+interface PageDetail extends PageRef {
   completedStages: PipelineStage[];
 }
 
@@ -37,8 +37,11 @@ export default function ChapterView() {
   const { chapterId } = useParams<{ chapterId: string }>();
   const navigate = useNavigate();
   const toast = useToastStore((s) => s.show);
-  const [chapter, setChapter] = useState<Chapter | null>(null);
-  const [seriesName, setSeriesName] = useState<string>("");
+  const { data: tree = EMPTY_TREE, refetch } = useLibrary();
+  const chapter = chapterId ? chapterById(tree, chapterId) : undefined;
+  const seriesName = chapter
+    ? tree.series.find((s) => s.id === chapter.seriesId)?.name ?? ""
+    : "";
   const [pages, setPages] = useState<PageDetail[]>([]);
   const [uploading, setUploading] = useState(false);
   const [exportOpen, setExportOpen] = useState(false);
@@ -65,31 +68,32 @@ export default function ChapterView() {
   );
   const dlActive = dl.chapterId === chapterId && dl.status !== "idle";
 
+  // Re-fetch per-page stage details whenever the chapter's page list changes.
+  const pageRefs = chapter ? pagesOf(chapter) : [];
+  const pageKey = pageRefs.map((p) => p.pageId).join(",");
+  useEffect(() => {
+    let cancelled = false;
+    (async () => {
+      const detailed = await Promise.all(
+        pageRefs.map(async (p) => {
+          try {
+            const detail = await api.getPage(p.pageId);
+            return { ...p, completedStages: detail.completedStages as PipelineStage[] };
+          } catch {
+            return { ...p, completedStages: [] as PipelineStage[] };
+          }
+        }),
+      );
+      if (!cancelled) setPages(detailed);
+    })();
+    return () => { cancelled = true; };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [pageKey]);
+
   const refresh = useCallback(async () => {
-    if (!chapterId) return;
-    const db = await libraryDb();
-    const ch = await db.get("chapters", chapterId);
-    if (!ch) return;
-    setChapter(ch);
-    const series = await db.get("series", ch.seriesId);
-    setSeriesName(series?.name ?? "");
-
-    const list = await db.getAllFromIndex("pages", "by-chapter", chapterId);
-    list.sort((a, b) => a.sortOrder - b.sortOrder);
-    const detailed = await Promise.all(
-      list.map(async (p) => {
-        try {
-          const detail = await api.getPage(p.serverPageId);
-          return { ...p, completedStages: detail.completedStages as PipelineStage[] };
-        } catch {
-          return { ...p, completedStages: [] as PipelineStage[] };
-        }
-      }),
-    );
-    setPages(detailed);
-  }, [chapterId]);
-
-  useEffect(() => { refresh(); }, [refresh]);
+    invalidateLibrary();
+    await refetch();
+  }, [refetch]);
 
   // While a download targets this chapter, re-query as pages land (debounced).
   useEffect(() => {
@@ -102,31 +106,14 @@ export default function ChapterView() {
     if (!chapterId || files.length === 0) return;
     setUploading(true);
     try {
-      const db = await libraryDb();
-      const ch = await db.get("chapters", chapterId);
-      if (!ch) return;
-      const baseSortOrder = ch.pageIds.length;
-      for (let i = 0; i < files.length; i++) {
+      for (const file of files) {
         try {
-          const result = await api.uploadPage(files[i]);
-          let thumb: Blob | undefined;
-          try { thumb = await makeThumbnail(files[i]); } catch { /* leave undefined */ }
-          const row: LibraryPage = {
-            id: crypto.randomUUID(),
-            chapterId,
-            serverPageId: result.pageId,
-            originalBlob: files[i],
-            thumbnailBlob: thumb,
-            sortOrder: baseSortOrder + i,
-          };
-          await db.put("pages", row);
-          ch.pageIds.push(result.pageId);
+          const result = await api.uploadPage(file);
+          await libraryApi.addChapterPage(chapterId, { pageId: result.pageId });
         } catch (err) {
-          toast(`Upload failed for ${files[i].name}: ${(err as Error).message}`, "error");
+          toast(`Upload failed for ${file.name}: ${(err as Error).message}`, "error");
         }
       }
-      ch.updatedAt = new Date();
-      await db.put("chapters", ch);
       await refresh();
     } finally {
       setUploading(false);
@@ -147,60 +134,45 @@ export default function ChapterView() {
 
   const openFirstPage = useCallback(() => {
     const first = pages[0];
-    if (first) navigate(`/workspace/${first.serverPageId}`);
+    if (first) navigate(`/workspace/${first.pageId}`);
   }, [pages, navigate]);
 
   const handleDeletePage = useCallback(async () => {
-    if (!pendingDelete) return;
-    const target = pages.find((p) => p.serverPageId === pendingDelete.pageId);
-    if (!target) {
-      setPendingDelete(null);
-      return;
-    }
+    if (!pendingDelete || !chapterId) return;
     try {
-      await deletePageCascade(target);
+      await libraryApi.removeChapterPage(chapterId, pendingDelete.pageId);
       toast(`Deleted page ${pendingDelete.pageNumber}`, "info");
     } catch (err) {
-      toast(`Delete partially failed: ${(err as Error).message}`, "error");
+      toast(`Delete failed: ${(err as Error).message}`, "error");
     } finally {
       setPendingDelete(null);
       await refresh();
     }
-  }, [pendingDelete, pages, refresh, toast]);
+  }, [pendingDelete, chapterId, refresh, toast]);
 
   const handleEditChapter = useCallback(async (patch: ChapterEditPatch) => {
     if (!chapter) return;
-    const db = await libraryDb();
-    await db.put("chapters", {
-      ...chapter,
-      number: patch.number,
-      title: patch.title,
-      updatedAt: new Date(),
-    });
+    try {
+      await libraryApi.updateChapter(chapter.id, patch);
+    } catch (err) {
+      toast(`Failed to save chapter: ${(err as Error).message}`, "error");
+    }
     await refresh();
-  }, [chapter, refresh]);
+  }, [chapter, refresh, toast]);
 
   const handleDeleteChapter = useCallback(async () => {
     if (!chapter) return;
-    const target = chapter;
     try {
-      for (const p of pages) {
-        try {
-          await deletePageCascade(p, { skipChapterRewrite: true });
-        } catch (err) {
-          toast(`Failed to delete page ${p.sortOrder + 1}: ${(err as Error).message}`, "error");
-        }
-      }
-      const db = await libraryDb();
-      await db.delete("chapters", target.id);
-      toast(`Deleted chapter ${target.number}`, "info");
+      await libraryApi.deleteChapter(chapter.id);
+      toast(`Deleted chapter ${chapter.number}`, "info");
+      invalidateLibrary();
       navigate("/");
     } catch (err) {
       toast(`Failed to delete chapter: ${(err as Error).message}`, "error");
       setConfirmDeleteChapterOpen(false);
       setEditChapterOpen(false);
     }
-  }, [chapter, pages, navigate, toast]);
+  }, [chapter, navigate, toast]);
 
   const togglePage = useCallback((pageId: string) => {
     setSelected((prev) => {
@@ -212,7 +184,7 @@ export default function ChapterView() {
   }, []);
 
   const selectAll = useCallback(() => {
-    setSelected(new Set(pages.map((p) => p.serverPageId)));
+    setSelected(new Set(pages.map((p) => p.pageId)));
   }, [pages]);
 
   const selectNone = useCallback(() => {
@@ -222,7 +194,7 @@ export default function ChapterView() {
   const runSelected = useCallback(async () => {
     const ids = selected.size > 0
       ? [...selected]
-      : pages.map((p) => p.serverPageId);
+      : pages.map((p) => p.pageId);
     if (ids.length === 0) return;
     setBatchTotal(ids.length);
     setBatchRunning(true);
@@ -365,13 +337,13 @@ export default function ChapterView() {
         <div className="grid gap-6" style={{ gridTemplateColumns: "repeat(auto-fill, minmax(170px, 1fr))" }}>
           {pages.map((p) => (
             <PageTile
-              key={p.id}
-              pageId={p.serverPageId}
+              key={p.pageId}
+              pageId={p.pageId}
               pageNumber={p.sortOrder + 1}
               completedStages={p.completedStages}
               onDelete={selectMode ? undefined : (pageId, pageNumber) => setPendingDelete({ pageId, pageNumber })}
               selectable={selectMode}
-              selected={selected.has(p.serverPageId)}
+              selected={selected.has(p.pageId)}
               onToggle={togglePage}
             />
           ))}
@@ -421,9 +393,9 @@ export default function ChapterView() {
         chapterId={chapter.id}
         seriesName={seriesName}
         chapterNumber={chapter.number}
-        chapterTitle={chapter.title}
+        chapterTitle={chapter.title ?? undefined}
         pages={pages.map((p) => ({
-          pageId: p.serverPageId,
+          pageId: p.pageId,
           number: p.sortOrder + 1,
           done: p.completedStages.length === 5,
         }))}
@@ -439,14 +411,14 @@ export default function ChapterView() {
       />
       <EditChapterDialog
         open={editChapterOpen && !confirmDeleteChapterOpen}
-        chapter={chapter}
+        chapter={{ ...chapter, title: chapter.title ?? undefined }}
         onClose={() => setEditChapterOpen(false)}
         onSubmit={handleEditChapter}
         onRequestDelete={() => setConfirmDeleteChapterOpen(true)}
       />
       <DeleteChapterConfirmDialog
         open={confirmDeleteChapterOpen}
-        chapter={chapter}
+        chapter={{ ...chapter, title: chapter.title ?? undefined }}
         pageCount={pages.length}
         onClose={() => setConfirmDeleteChapterOpen(false)}
         onConfirm={handleDeleteChapter}

@@ -2,44 +2,52 @@ import { describe, it, expect, vi, beforeEach } from "vitest";
 import "@testing-library/jest-dom";
 import { render, screen } from "@testing-library/react";
 import { MemoryRouter, Routes, Route } from "react-router";
-import "fake-indexeddb/auto";
-import { libraryDb, _resetDbForTesting } from "../../db/libraryDb";
+import { QueryClientProvider } from "@tanstack/react-query";
+import type { LibraryTree } from "../../api/types";
+import { queryClient } from "../../queryClient";
 import { useDownloadStore } from "../../stores/downloadStore";
+
+const tree: LibraryTree = {
+  series: [
+    {
+      id: "s1", name: "S", sourceLanguage: "ja", targetLanguage: "en",
+      createdAt: "2026-01-01T00:00:00Z", updatedAt: "2026-01-01T00:00:00Z",
+    },
+  ],
+  chapters: [
+    {
+      id: "ch1", seriesId: "s1", number: 1, pages: [],
+      createdAt: "2026-01-01T00:00:00Z", updatedAt: "2026-01-01T00:00:00Z",
+    },
+  ],
+};
 
 vi.mock("../../api/client", () => ({
   api: { getPage: vi.fn(async () => ({ completedStages: [] })) },
 }));
 
-import ChapterView from "../ChapterView";
+vi.mock("../../api/libraryClient", () => ({
+  libraryApi: { getLibrary: vi.fn(async () => tree) },
+}));
 
-async function seed() {
-  const db = await libraryDb();
-  await db.put("series", {
-    id: "s1", name: "S", sourceLanguage: "ja", targetLanguage: "en",
-    createdAt: new Date(), updatedAt: new Date(),
-  });
-  await db.put("chapters", {
-    id: "ch1", seriesId: "s1", number: 1, pageIds: [],
-    createdAt: new Date(), updatedAt: new Date(),
-  });
-}
+import ChapterView from "../ChapterView";
 
 function renderAt() {
   return render(
-    <MemoryRouter initialEntries={["/chapter/ch1"]}>
-      <Routes>
-        <Route path="/chapter/:chapterId" element={<ChapterView />} />
-      </Routes>
-    </MemoryRouter>,
+    <QueryClientProvider client={queryClient}>
+      <MemoryRouter initialEntries={["/chapter/ch1"]}>
+        <Routes>
+          <Route path="/chapter/:chapterId" element={<ChapterView />} />
+        </Routes>
+      </MemoryRouter>
+    </QueryClientProvider>,
   );
 }
 
 describe("ChapterView download banner", () => {
-  beforeEach(async () => {
-    _resetDbForTesting();
-    indexedDB = new IDBFactory();
+  beforeEach(() => {
+    queryClient.clear();
     useDownloadStore.getState().reset();
-    await seed();
   });
 
   it("shows a progress banner while a download targets this chapter", async () => {
