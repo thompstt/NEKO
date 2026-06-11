@@ -10,7 +10,7 @@ function debugLog(...args: unknown[]) {
 import type {
   HealthResponse, PageUploadResponse, PageDetailResponse, PageSaveResponse,
   DetectionResponse, OcrResponse, TranslationResponse, ArtifactResponse,
-  RunAllResponse, StageResult, ConfigResponse, ProviderInfo, ModelInfo,
+  RunAllResponse, RunBatchResponse, StageResult, ConfigResponse, ProviderInfo, ModelInfo,
   AddModelRequest, SecretsResponse, SecretsUpdate,
   PageEdits, FontInfo, GlossaryEntry,
 } from "./types";
@@ -128,6 +128,13 @@ export const api = {
   inpaint: (pageId: string) => stageRequest<ArtifactResponse>(`/pages/${pageId}/inpaint`),
   render: (pageId: string) => stageRequest<ArtifactResponse>(`/pages/${pageId}/render`),
   runAll: (pageId: string) => apiJson<RunAllResponse>(`/pages/${pageId}/run-all`, "POST"),
+
+  runBatch: (pageIds: string[]) =>
+    apiJson<RunBatchResponse>("/pages/run-batch", "POST", { pageIds }),
+
+  cancelBatch: async (): Promise<void> => {
+    await apiFetchRaw("/pages/cancel-batch", { method: "POST" });
+  },
 
   getConfig: () => apiFetch<ConfigResponse>("/config", { method: "GET" }),
   updateConfig: (activeProviders: Record<string, string>) => apiJson<ConfigResponse>("/config", "PUT", { activeProviders }),

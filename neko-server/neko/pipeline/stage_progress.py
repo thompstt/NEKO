@@ -97,6 +97,7 @@ class StageProgressAggregator:
         self._pending_task: asyncio.Task | None = None
 
     async def __aenter__(self) -> "StageProgressAggregator":
+        self._loop = asyncio.get_running_loop()
         return self
 
     async def __aexit__(self, exc_type, exc, tb) -> None:
@@ -118,6 +119,15 @@ class StageProgressAggregator:
         self._fractions[provider_name] = 1.0
         self._schedule_publish()
 
+    def _safe_create_task(self, coro) -> None:
+        """Schedule a coroutine as a task, safe to call from any thread."""
+        try:
+            loop = asyncio.get_running_loop()
+            task = loop.create_task(coro)
+        except RuntimeError:
+            task = asyncio.run_coroutine_threadsafe(coro, self._loop)
+        return task
+
     def _schedule_publish(self) -> None:
         now = time.monotonic()
         terminal = self._aggregate() >= 1.0 - 1e-9
@@ -126,12 +136,12 @@ class StageProgressAggregator:
                 self._pending_task.cancel()
                 self._pending_task = None
             self._last_emit_at = now
-            asyncio.create_task(self._publish())
+            self._safe_create_task(self._publish())
         else:
             if self._pending_task is not None and not self._pending_task.done():
                 self._pending_task.cancel()
             delay = THROTTLE_INTERVAL_S - (now - self._last_emit_at)
-            self._pending_task = asyncio.create_task(self._trailing_publish(delay))
+            self._pending_task = self._safe_create_task(self._trailing_publish(delay))
 
     async def _trailing_publish(self, delay: float) -> None:
         try:

@@ -1065,3 +1065,69 @@ async def test_detect_progress_reaches_one_even_when_aux_fails(
         f"bar should reach 1.0 even with aux failure, got {progress_events[-1]['progress']}"
     # stage_completed still fires
     assert any(e["type"] == "stage_completed" for e in events)
+
+
+# ---------------------------------------------------------------------------
+# run_batch
+# ---------------------------------------------------------------------------
+
+
+@pytest.mark.asyncio
+async def test_run_batch_completes_all_pages(
+    registry, session_manager, event_bus,
+    mock_detector, mock_ocr, mock_translator, mock_inpainter, mock_renderer,
+):
+    await _register_all(registry, mock_detector, mock_ocr, mock_translator, mock_inpainter, mock_renderer)
+    scheduler = PipelineScheduler(registry, session_manager, event_bus=event_bus)
+
+    pages = [session_manager.create(make_image()) for _ in range(3)]
+    page_ids = [p.id for p in pages]
+
+    results = await scheduler.run_batch(page_ids)
+
+    for pid in page_ids:
+        assert pid in results
+        assert "error" not in results[pid]
+    for p in pages:
+        assert PipelineStage.RENDER in p.artifacts
+
+
+@pytest.mark.asyncio
+async def test_run_batch_one_page_error_others_continue(
+    registry, session_manager, event_bus,
+    mock_detector, mock_ocr, mock_translator, mock_inpainter, mock_renderer,
+):
+    await _register_all(registry, mock_detector, mock_ocr, mock_translator, mock_inpainter, mock_renderer)
+    scheduler = PipelineScheduler(registry, session_manager, event_bus=event_bus)
+
+    good = session_manager.create(make_image())
+    bad_id = "nonexistent-page-id"
+
+    results = await scheduler.run_batch([bad_id, good.id])
+
+    assert "error" in results[bad_id]
+    assert PipelineStage.RENDER in good.artifacts
+
+
+@pytest.mark.asyncio
+async def test_run_batch_cancel_stops_all(
+    registry, session_manager, event_bus,
+    mock_detector, mock_ocr, mock_translator, mock_inpainter, mock_renderer,
+):
+    await _register_all(registry, mock_detector, mock_ocr, mock_translator, mock_inpainter, mock_renderer)
+
+    original_detect = mock_detector.detect
+    async def slow_detect(image, progress=None):
+        await asyncio.sleep(5)
+        return await original_detect(image, progress=progress)
+    mock_detector.detect = slow_detect
+
+    scheduler = PipelineScheduler(registry, session_manager, event_bus=event_bus)
+    pages = [session_manager.create(make_image()) for _ in range(3)]
+    page_ids = [p.id for p in pages]
+
+    task = asyncio.create_task(scheduler.run_batch(page_ids))
+    await asyncio.sleep(0.1)
+    scheduler.cancel_batch()
+    with pytest.raises(asyncio.CancelledError):
+        await task

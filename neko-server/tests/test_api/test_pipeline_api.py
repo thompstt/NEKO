@@ -129,3 +129,27 @@ async def test_run_all_completes_all_stages(pipeline_client, sample_image_bytes)
     assert "translate" in stages
     assert "inpaint" in stages
     assert "render" in stages
+
+
+@pytest.mark.asyncio
+async def test_run_batch_completes(pipeline_client, sample_image_bytes):
+    p1 = await _upload(pipeline_client, sample_image_bytes)
+    p2 = await _upload(pipeline_client, sample_image_bytes)
+
+    resp = await pipeline_client.post("/pages/run-batch", json={"page_ids": [p1, p2]})
+    assert resp.status_code == 200
+    body = resp.json()
+    assert p1 in body["results"]
+    assert p2 in body["results"]
+    assert "detect" in body["results"][p1]["completed_stages"]
+
+
+@pytest.mark.asyncio
+async def test_run_batch_invalid_page(pipeline_client, sample_image_bytes):
+    good = await _upload(pipeline_client, sample_image_bytes)
+
+    resp = await pipeline_client.post("/pages/run-batch", json={"page_ids": ["bad-id", good]})
+    assert resp.status_code == 200
+    body = resp.json()
+    assert "error" in body["results"]["bad-id"]
+    assert "detect" in body["results"][good]["completed_stages"]

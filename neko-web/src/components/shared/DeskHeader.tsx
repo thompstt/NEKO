@@ -52,7 +52,7 @@ export default function DeskHeader({ section, crumbs = [], right }: Props) {
           </div>
         )}
       </div>
-      <div className="flex items-center gap-3.5">
+      <div className="flex items-end gap-3.5">
         {right}
         <Link
           to="/settings"

@@ -1,13 +1,3 @@
-/**
- * RegionMark — the small numbered chip drawn at the top-left of each
- * detected region on the canvas. Conveys region order, type, and
- * selection state without obscuring the artwork.
- *
- * Positioned in screen-space pixels via the `style` prop — the parent
- * (RegionMarkLayer) projects image-space bboxes through the current
- * stage transform to compute `{ left, top }`.
- */
-
 interface Props {
   n: number;
   selected: boolean;
@@ -29,7 +19,8 @@ export default function RegionMark({ n, selected, type, style }: Props) {
         width: 18,
         height: 18,
         fontSize: 10,
-        transform: "translate(-22px, -2px)",
+        transform: "scale(calc(1 / var(--canvas-scale, 1))) translate(-22px, -2px)",
+        transformOrigin: "0 0",
       }}
     >
       {n}

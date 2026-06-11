@@ -125,6 +125,10 @@ export interface RunAllResponse {
   completedStages: string[];
 }
 
+export interface RunBatchResponse {
+  results: Record<string, { completedStages?: string[]; error?: string }>;
+}
+
 export interface StageLoadingResponse {
   status: "loading";
   model: string;
@@ -203,6 +207,7 @@ export type ServerEvent =
   | { type: "model_loaded"; stage: string; provider: string }
   | { type: "model_load_error"; stage: string; provider: string; error: string }
   | { type: "stage_progress"; stage: string; pageId: string; runId: string; progress: number; message: string }
+  | { type: "stage_started"; pageId: string; stage: string }
   | { type: "stage_completed"; pageId: string; stage: string }
   | { type: "stage_error"; pageId: string; stage: string; error: string }
   | { type: "model_download_progress"; modelId: string; progress: number }

@@ -64,7 +64,7 @@ export default function PageStrip({ chapterId, currentPageId, refreshTick = 0, o
           return (
             <div
               key={r.pageId}
-              className={`group relative aspect-[2/3] overflow-hidden rounded-[2px] transition-colors ${
+              className={`group relative overflow-hidden rounded-[2px] shrink-0 transition-colors ${
                 sel
                   ? "bg-page border-[1.5px] border-hanko"
                   : "bg-paper-dk border border-ink-3/30 hover:border-ink-3"
@@ -73,12 +73,10 @@ export default function PageStrip({ chapterId, currentPageId, refreshTick = 0, o
               <button
                 type="button"
                 onClick={() => navigate(`/workspace/${r.pageId}`)}
-                className="absolute inset-0 cursor-pointer bg-transparent border-0 p-0"
+                className="absolute inset-0 cursor-pointer bg-transparent border-0 p-0 z-10"
                 aria-label={`Open page ${pageNumber}`}
               />
-              <div className="absolute inset-0 pointer-events-none">
-                <PageThumb pageId={r.pageId} />
-              </div>
+              <PageThumb pageId={r.pageId} />
               <span
                 className={`absolute top-1 left-1 px-1 rounded-sm font-serif italic text-[10px] bg-paper/85 pointer-events-none ${
                   sel ? "text-hanko font-semibold" : "text-ink-3"

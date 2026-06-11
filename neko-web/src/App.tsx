@@ -15,8 +15,10 @@
  * The old NavBar is removed; navigation is via DeskHeader inside each view.
  */
 
-import { Routes, Route } from "react-router";
+import { Routes, Route, useNavigate } from "react-router";
 import { useEffect, useState } from "react";
+import { api } from "./api/client";
+import { usePipelineStore } from "./stores/pipelineStore";
 
 import LibraryView from "./views/LibraryView";
 import ChapterView from "./views/ChapterView";
@@ -28,8 +30,11 @@ import CommandPalette, { type Command } from "./components/overlays/CommandPalet
 import ShortcutsCard from "./components/overlays/ShortcutsCard";
 
 export default function App() {
+  const navigate = useNavigate();
   const [paletteOpen, setPaletteOpen] = useState(false);
   const [shortcutsOpen, setShortcutsOpen] = useState(false);
+
+  const commands = buildCommands(navigate);
 
   // Global keyboard bindings. Per-screen bindings stay on the screens.
   useEffect(() => {
@@ -38,6 +43,9 @@ export default function App() {
       if (cmd && e.key.toLowerCase() === "k") {
         e.preventDefault();
         setPaletteOpen((o) => !o);
+      } else if (cmd && e.key === "Enter") {
+        e.preventDefault();
+        commands.find((c) => c.id === "run-all")?.run();
       } else if (e.key === "?") {
         if (!isEditableElement(e.target)) {
           e.preventDefault();
@@ -47,7 +55,7 @@ export default function App() {
     };
     window.addEventListener("keydown", handler);
     return () => window.removeEventListener("keydown", handler);
-  }, []);
+  }, [commands]);
 
   return (
     <div className="h-full">
@@ -59,7 +67,7 @@ export default function App() {
       </Routes>
 
       <Toast />
-      <CommandPalette open={paletteOpen} commands={buildCommands()} onClose={() => setPaletteOpen(false)} />
+      <CommandPalette open={paletteOpen} commands={commands} onClose={() => setPaletteOpen(false)} />
       <ShortcutsCard open={shortcutsOpen} onClose={() => setShortcutsOpen(false)} />
     </div>
   );
@@ -75,15 +83,24 @@ function isEditableElement(t: EventTarget | null): boolean {
  * keyed by context (current route, selected region, etc.) so commands
  * become context-aware. See HANDOFF.md "Command registry".
  */
-function buildCommands(): Command[] {
+function getWorkspacePageId(): string | null {
+  const m = window.location.pathname.match(/^\/workspace\/(.+)/);
+  return m ? m[1] : null;
+}
+
+function buildCommands(navigate: ReturnType<typeof useNavigate>): Command[] {
   return [
-    { id: "run-all",    group: "actions",    icon: "▶", title: "Run all stages",           kbd: "⌘↵",  run: () => {} },
+    { id: "run-all", group: "actions", icon: "▶", title: "Run all stages", kbd: "⌘↵", run: () => {
+      const pageId = getWorkspacePageId();
+      if (!pageId || usePipelineStore.getState().runningStage) return;
+      api.runAll(pageId).catch(() => {});
+    }},
     { id: "re-tx",      group: "actions",    icon: "↻", title: "Re-run · translate",       kbd: "⌘T",  run: () => {} },
     { id: "re-ocr",     group: "actions",    icon: "↻", title: "Re-run · ocr",             kbd: "⌘O",  run: () => {} },
     { id: "reset",      group: "actions",    icon: "↺", title: "Reset pipeline for page",  kbd: "⌘⇧R", run: () => {} },
     { id: "next-page",  group: "navigate",   icon: "→", title: "Next page",                            run: () => {} },
     { id: "prev-page",  group: "navigate",   icon: "←", title: "Previous page",                        run: () => {} },
-    { id: "library",    group: "navigate",   icon: "◇", title: "Open library",             kbd: "⌘L",  run: () => {} },
+    { id: "library",    group: "navigate",   icon: "◇", title: "Open library",             kbd: "⌘L",  run: () => navigate("/") },
     { id: "swap-ocr",   group: "providers",  icon: "読", title: "Swap OCR → manga-ocr",                run: () => {} },
     { id: "swap-tx",    group: "providers",  icon: "訳", title: "Swap Translate → gpt-4o",             run: () => {} },
   ];

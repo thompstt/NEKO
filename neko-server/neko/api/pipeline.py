@@ -1,10 +1,12 @@
 """Pipeline API router — per-stage and run-all endpoints."""
 from __future__ import annotations
 
+import asyncio
 import logging
 
 from fastapi import APIRouter, Depends, HTTPException, status
 from fastapi.responses import JSONResponse
+from pydantic import BaseModel
 
 from neko.api.dependencies import get_sessions, get_scheduler, get_registry
 from neko.core.enums import PipelineStage
@@ -143,3 +145,27 @@ async def run_all(
 
     session = sessions.get(page_id)
     return {"completed_stages": [s.value for s in session.completed_stages]}
+
+
+class RunBatchRequest(BaseModel):
+    page_ids: list[str]
+
+
+@pipeline_router.post("/run-batch")
+async def run_batch(
+    body: RunBatchRequest,
+    scheduler: PipelineScheduler = Depends(get_scheduler),
+):
+    try:
+        results = await scheduler.run_batch(body.page_ids)
+    except asyncio.CancelledError:
+        return {"results": {}, "cancelled": True}
+    return {"results": results}
+
+
+@pipeline_router.post("/cancel-batch")
+async def cancel_batch(
+    scheduler: PipelineScheduler = Depends(get_scheduler),
+):
+    cancelled = scheduler.cancel_batch()
+    return {"cancelled": cancelled}

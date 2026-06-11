@@ -89,7 +89,7 @@ class PipelineScheduler:
         registry: ProviderRegistry,
         sessions: SessionManager,
         gpu: int = 1,
-        cpu: int = 4,
+        cpu: int = 2,
         network: int = 8,
         ocr_region_types: list[str] | None = None,
         translate_region_types: list[str] | None = None,
@@ -386,6 +386,12 @@ class PipelineScheduler:
         provider = await self._registry.get_or_load(stage, provider_progress)
         semaphore = self._semaphores[provider.resource_type]
 
+        if self._event_bus is not None:
+            await self._event_bus.publish(
+                "stage_started",
+                {"stage": stage.value, "page_id": page_id},
+            )
+
         # run_id is shared across a run_all invocation when one is in flight,
         # otherwise each run_stage call gets its own.
         run_id = self._active_run_ids.get(page_id) or new_run_id()
@@ -423,9 +429,15 @@ class PipelineScheduler:
             if agg is not None:
                 await agg_stack.enter_async_context(agg)
             try:
+                page_short = page_id[:8]
+                res_type = provider.resource_type.value
+                if semaphore.locked():
+                    log.info("  %s  %s  waiting for %s semaphore", page_short, stage.value.upper(), res_type)
                 wait_start = time.perf_counter()
                 async with semaphore:
                     sema_wait_ms = (time.perf_counter() - wait_start) * 1000.0
+                    if sema_wait_ms > 10:
+                        log.info("  %s  %s  acquired %s after %.0f ms", page_short, stage.value.upper(), res_type, sema_wait_ms)
                     hold_start = time.perf_counter()
                     result = await self._dispatch(
                         stage, session, primary_progress=primary_progress,
@@ -548,6 +560,10 @@ class PipelineScheduler:
         self._active_runs[page_id] = asyncio.current_task()  # type: ignore[arg-type]
         start_ts = time.time()
         start = time.perf_counter()
+        pending = [s.value for s in STAGE_ORDER if s not in session.artifacts]
+        skipped = [s.value for s in STAGE_ORDER if s in session.artifacts]
+        page_short = page_id[:8]
+        log.info("run_all  %s  pending=%s  skipped=%s", page_short, pending, skipped)
         executed: list[str] = []
         try:
             first = True
@@ -562,6 +578,7 @@ class PipelineScheduler:
             if started_event is not None and not started_event.is_set():
                 started_event.set()
         except asyncio.CancelledError:
+            log.info("run_all  %s  CANCELLED after %s", page_short, executed)
             if self._event_bus is not None:
                 await self._event_bus.publish(
                     "run_cancelled",
@@ -602,6 +619,64 @@ class PipelineScheduler:
     def cancel_current_run(self, page_id: str) -> bool:
         """Cancel the run_all in flight for *page_id*. Idempotent."""
         task = self._active_runs.get(page_id)
+        if task is None or task.done():
+            return False
+        task.cancel()
+        return True
+
+    async def run_batch(
+        self, page_ids: list[str],
+    ) -> dict[str, dict[str, Any]]:
+        """Run all stages for multiple pages concurrently with staggered launches."""
+        results: dict[str, dict[str, Any]] = {}
+        self._batch_task = asyncio.current_task()
+        batch_start = time.perf_counter()
+        log.info("batch    START  %d pages", len(page_ids))
+
+        async def _run_one(pid: str, started: asyncio.Event | None) -> None:
+            try:
+                await self.run_all(pid, started_event=started)
+                session = self._sessions.get(pid)
+                results[pid] = {
+                    "completed_stages": [s.value for s in session.completed_stages],
+                }
+            except asyncio.CancelledError:
+                raise
+            except Exception as exc:
+                results[pid] = {"error": f"{type(exc).__name__}: {exc}"}
+                log.warning("batch    page %s failed: %s", pid[:8], exc)
+                if started is not None and not started.is_set():
+                    started.set()
+
+        try:
+            tasks: list[asyncio.Task[None]] = []
+            prev_event: asyncio.Event | None = None
+            for pid in page_ids:
+                if prev_event is not None:
+                    await prev_event.wait()
+                started = asyncio.Event()
+                tasks.append(asyncio.create_task(_run_one(pid, started)))
+                prev_event = started
+            await asyncio.gather(*tasks)
+        except asyncio.CancelledError:
+            log.info("batch    CANCELLED after %.1f s", time.perf_counter() - batch_start)
+            for t in tasks:
+                if not t.done():
+                    t.cancel()
+            await asyncio.gather(*tasks, return_exceptions=True)
+            raise
+        finally:
+            self._batch_task = None
+
+        done = sum(1 for r in results.values() if "error" not in r)
+        failed = sum(1 for r in results.values() if "error" in r)
+        log.info("batch    DONE   %d ok, %d failed, %.1f s",
+                 done, failed, time.perf_counter() - batch_start)
+        return results
+
+    def cancel_batch(self) -> bool:
+        """Cancel the entire batch run. Idempotent."""
+        task = self._batch_task
         if task is None or task.done():
             return False
         task.cancel()

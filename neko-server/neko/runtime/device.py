@@ -2,9 +2,36 @@
 from __future__ import annotations
 
 import logging
+import os
+import sys
 from pathlib import Path
 
 log = logging.getLogger(__name__)
+
+
+def _register_cuda_dll_dirs() -> None:
+    """Make torch's bundled cuDNN visible to onnxruntime-gpu on Windows.
+
+    ORT-GPU 1.20+ links against cudnn64_9.dll / cublas64_12.dll / cudart64_12.dll.
+    Torch ships matching DLLs in its lib/ directory. Registering that path via
+    os.add_dll_directory lets ORT find them without a system-wide cuDNN install.
+    """
+    if sys.platform != "win32":
+        return
+    try:
+        import torch
+        torch_lib = os.path.join(os.path.dirname(torch.__file__), "lib")
+        if os.path.isdir(torch_lib):
+            os.add_dll_directory(torch_lib)
+    except ImportError:
+        pass
+    cuda_path = os.environ.get("CUDA_PATH", "")
+    cuda_bin = os.path.join(cuda_path, "bin") if cuda_path else ""
+    if cuda_bin and os.path.isdir(cuda_bin):
+        os.add_dll_directory(cuda_bin)
+
+
+_register_cuda_dll_dirs()
 
 
 _COREML_CACHE_ROOT = Path("~/.neko/models/coreml-cache").expanduser()
@@ -64,24 +91,25 @@ def onnx_providers(want_coreml: bool = False) -> list[str]:
     return providers
 
 
-def coreml_options(model_label: str) -> list[dict]:
-    """Provider options for a CoreML+CPU provider list.
+def coreml_options(model_label: str, providers: list[str] | None = None) -> list[dict]:
+    """Provider options aligned to the given provider list.
 
-    Pins MLComputeUnits to CPUAndGPU because the 2019 Intel MBP has no
-    Apple Neural Engine and CoreML's ANE-only path silently degrades to
-    CPU there. Persists the compiled .mlmodelc under
-    `<cache_root>/<model_label>/` so server restarts skip the ~2.5 s
-    CoreML compile.
-
-    The returned list is positional: index 0 aligns with
-    CoreMLExecutionProvider, index 1 with CPUExecutionProvider.
+    On macOS with CoreML available, pins MLComputeUnits to CPUAndGPU and
+    caches the compiled .mlmodelc under `<cache_root>/<model_label>/`.
+    On other platforms, returns empty dicts so no provider receives
+    options it doesn't understand.
     """
-    cache_dir = _coreml_cache_root() / model_label
-    cache_dir.mkdir(parents=True, exist_ok=True)
-    return [
-        {"MLComputeUnits": "CPUAndGPU", "ModelCacheDirectory": str(cache_dir)},
-        {},
-    ]
+    if providers is None:
+        providers = onnx_providers(want_coreml=True)
+    opts: list[dict] = []
+    for p in providers:
+        if p == "CoreMLExecutionProvider":
+            cache_dir = _coreml_cache_root() / model_label
+            cache_dir.mkdir(parents=True, exist_ok=True)
+            opts.append({"MLComputeUnits": "CPUAndGPU", "ModelCacheDirectory": str(cache_dir)})
+        else:
+            opts.append({})
+    return opts
 
 
 def _set_ort_default_severity(level: int) -> None:

@@ -32,21 +32,28 @@ export default function SeriesShelf({ series, onAddChapter, onEditSeries, refres
       list.sort((a, b) => a.number - b.number);
       if (!cancelled) setChapters(list);
 
-      // Aggregate completed-stage union per chapter.
+      // Aggregate completed-stage union per chapter (all requests in parallel).
+      const chapterPages = await Promise.all(
+        list.map(async (c) => {
+          const pages = await db.getAllFromIndex("pages", "by-chapter", c.id);
+          pages.sort((a, b) => a.sortOrder - b.sortOrder);
+          return { chapter: c, pages };
+        }),
+      );
+      const allDetails = await Promise.all(
+        chapterPages.flatMap(({ pages }) =>
+          pages.map((p) => api.getPage(p.serverPageId).catch(() => null)),
+        ),
+      );
+      let idx = 0;
       const out: typeof aggregates = {};
-      for (const c of list) {
-        const pages = await db.getAllFromIndex("pages", "by-chapter", c.id);
-        pages.sort((a, b) => a.sortOrder - b.sortOrder);
+      for (const { chapter, pages } of chapterPages) {
         const stagesUnion = new Set<PipelineStage>();
-        for (const p of pages) {
-          try {
-            const detail = await api.getPage(p.serverPageId);
-            detail.completedStages.forEach((s) => stagesUnion.add(s as PipelineStage));
-          } catch {
-            /* ignore */
-          }
+        for (let i = 0; i < pages.length; i++) {
+          const detail = allDetails[idx++];
+          if (detail) detail.completedStages.forEach((s) => stagesUnion.add(s as PipelineStage));
         }
-        out[c.id] = {
+        out[chapter.id] = {
           pageCount: pages.length,
           completedStages: [...stagesUnion],
           firstPageId: pages[0]?.serverPageId,

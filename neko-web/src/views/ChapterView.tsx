@@ -12,9 +12,9 @@ import { libraryDb, type Chapter, type LibraryPage, type Page } from "../db/libr
 import { api } from "../api/client";
 import type { PipelineStage } from "../api/types";
 import { useToastStore } from "../stores/toastStore";
+import { EventStream } from "../api/eventStream";
+import type { ServerEvent } from "../api/types";
 import DeskHeader from "../components/shared/DeskHeader";
-import SectionLabel from "../components/shared/SectionLabel";
-import PipelineStamps from "../components/shared/PipelineStamps";
 import InkButton from "../components/shared/InkButton";
 import PageTile from "../components/library/PageTile";
 import ExportDialog from "../components/overlays/ExportDialog";
@@ -58,6 +58,11 @@ export default function ChapterView() {
   const [editChapterOpen, setEditChapterOpen] = useState(false);
   const [confirmDeleteChapterOpen, setConfirmDeleteChapterOpen] = useState(false);
   const [pendingDelete, setPendingDelete] = useState<{ pageId: string; pageNumber: number } | null>(null);
+  const [selectMode, setSelectMode] = useState(false);
+  const [selected, setSelected] = useState<Set<string>>(new Set());
+  const [batchRunning, setBatchRunning] = useState(false);
+  const [batchDone, setBatchDone] = useState<Set<string>>(new Set());
+  const [batchTotal, setBatchTotal] = useState(0);
   const fileInputRef = useRef<HTMLInputElement>(null);
 
   const refresh = useCallback(async () => {
@@ -190,10 +195,63 @@ export default function ChapterView() {
     }
   }, [chapter, pages, navigate, toast]);
 
-  if (!chapter) return null;
+  const togglePage = useCallback((pageId: string) => {
+    setSelected((prev) => {
+      const next = new Set(prev);
+      if (next.has(pageId)) next.delete(pageId);
+      else next.add(pageId);
+      return next;
+    });
+  }, []);
 
-  const aggregate = new Set<PipelineStage>();
-  pages.forEach((p) => p.completedStages.forEach((s) => aggregate.add(s)));
+  const selectAll = useCallback(() => {
+    setSelected(new Set(pages.map((p) => p.serverPageId)));
+  }, [pages]);
+
+  const selectNone = useCallback(() => {
+    setSelected(new Set());
+  }, []);
+
+  const runSelected = useCallback(async () => {
+    const ids = selected.size > 0
+      ? [...selected]
+      : pages.map((p) => p.serverPageId);
+    if (ids.length === 0) return;
+    setBatchTotal(ids.length);
+    setBatchRunning(true);
+    setBatchDone(new Set());
+    try {
+      await api.runBatch(ids);
+    } catch (err) {
+      toast(`Batch run failed: ${(err as Error).message}`, "error");
+    } finally {
+      setBatchRunning(false);
+      setSelectMode(false);
+      setSelected(new Set());
+      await refresh();
+    }
+  }, [selected, toast, refresh]);
+
+  const cancelBatch = useCallback(async () => {
+    try {
+      await api.cancelBatch();
+      toast("Batch cancelled", "info");
+    } catch { /* ignore */ }
+  }, [toast]);
+
+  useEffect(() => {
+    if (!batchRunning) return;
+    const es = new EventStream();
+    es.onEvent = (event: ServerEvent) => {
+      if (event.type === "stage_completed" && event.stage === "render" && "pageId" in event) {
+        setBatchDone((prev) => new Set([...prev, event.pageId]));
+      }
+    };
+    es.connect();
+    return () => es.disconnect();
+  }, [batchRunning]);
+
+  if (!chapter) return null;
 
   const completedCount = pages.filter((p) => p.completedStages.length === 5).length;
   const inFlightCount = pages.filter((p) => p.completedStages.length > 0 && p.completedStages.length < 5).length;
@@ -210,24 +268,7 @@ export default function ChapterView() {
           { label: seriesName, to: "/" },
           { label: `Chapter ${chapter.number}${chapter.title ? ` — ${chapter.title}` : ""}`, italic: true },
         ]}
-        right={
-          <>
-            <InkButton variant="ghost" small onClick={() => fileInputRef.current?.click()}>
-              {uploading ? "Uploading…" : "Upload pages"}
-            </InkButton>
-            <InkButton variant="ghost" small onClick={() => setEditChapterOpen(true)}>
-              Edit chapter
-            </InkButton>
-            <InkButton
-              variant="ghost"
-              small
-              onClick={() => setExportOpen(true)}
-            >
-              Export
-            </InkButton>
-            <InkButton variant="primary" onClick={openFirstPage}>Open workspace</InkButton>
-          </>
-        }
+        right={null}
       />
 
       <input
@@ -241,18 +282,38 @@ export default function ChapterView() {
 
       <div className="px-10 pt-5 pb-4 border-b border-ink-3/15 flex items-end justify-between gap-6">
         <div className="min-w-0">
-          <h1 className="font-serif text-[28px] font-semibold m-0">
-            Chapter {chapter.number}{" "}
-            <span className="italic font-normal text-ink-2">{chapter.title ? `— ${chapter.title}` : ""}</span>
+          <h1 className="font-serif text-[28px] font-semibold m-0 flex items-baseline gap-3">
+            <span>
+              Chapter {chapter.number}{" "}
+              <span className="italic font-normal text-ink-2">{chapter.title ? `— ${chapter.title}` : ""}</span>
+            </span>
+            <button
+              onClick={() => setEditChapterOpen(true)}
+              className="bg-transparent border-0 font-serif italic text-[12px] text-ink-3 cursor-pointer hover:text-ink"
+            >
+              edit
+            </button>
           </h1>
           <div className="font-serif italic text-ink-2 text-[13px] mt-1.5">
             {pages.length} pages · {completedCount} translated · {inFlightCount} in flight
           </div>
         </div>
 
-        <div className="flex flex-col items-end gap-2">
-          <SectionLabel>chapter progress</SectionLabel>
-          <PipelineStamps done={[...aggregate]} active={null} size="sm" />
+        <div className="flex items-center gap-3">
+          <InkButton variant="ghost" small onClick={() => fileInputRef.current?.click()}>
+            {uploading ? "Uploading..." : "Upload pages"}
+          </InkButton>
+          <InkButton
+            variant="ghost"
+            small
+            onClick={() => { setSelectMode((m) => !m); setSelected(new Set()); }}
+          >
+            {selectMode ? "Cancel select" : "Run pages"}
+          </InkButton>
+          <InkButton variant="ghost" small onClick={() => setExportOpen(true)}>
+            Export
+          </InkButton>
+          <InkButton variant="primary" onClick={openFirstPage}>Open workspace</InkButton>
         </div>
       </div>
 
@@ -264,12 +325,52 @@ export default function ChapterView() {
               pageId={p.serverPageId}
               pageNumber={p.sortOrder + 1}
               completedStages={p.completedStages}
-              onDelete={(pageId, pageNumber) => setPendingDelete({ pageId, pageNumber })}
+              onDelete={selectMode ? undefined : (pageId, pageNumber) => setPendingDelete({ pageId, pageNumber })}
+              selectable={selectMode}
+              selected={selected.has(p.serverPageId)}
+              onToggle={togglePage}
             />
           ))}
           <UploadTile uploading={uploading} onClick={() => fileInputRef.current?.click()} />
         </div>
       </main>
+
+      {selectMode && (
+        <div className="sticky bottom-0 bg-page border-t border-ink-3/20 px-10 py-3 flex items-center justify-between z-10">
+          <div className="flex items-center gap-4">
+            <button
+              onClick={selected.size === pages.length ? selectNone : selectAll}
+              className="bg-transparent border-0 font-serif italic text-[12px] text-hanko-dk hover:text-hanko cursor-pointer"
+            >
+              {selected.size === pages.length ? "Deselect all" : "Select all"}
+            </button>
+            <span className="font-serif italic text-[12px] text-ink-3">
+              {selected.size} page{selected.size === 1 ? "" : "s"} selected
+            </span>
+          </div>
+          <div className="flex items-center gap-3">
+            {batchRunning ? (
+              <>
+                <span className="font-serif italic text-[12px] text-ink-2">
+                  Running {batchDone.size}/{batchTotal} pages...
+                </span>
+                <InkButton variant="ghost" small onClick={cancelBatch}>
+                  Cancel
+                </InkButton>
+              </>
+            ) : (
+              <InkButton
+                variant="primary"
+                onClick={runSelected}
+              >
+                {selected.size === 0
+                  ? `Run all ${pages.length} pages`
+                  : `Run ${selected.size} page${selected.size === 1 ? "" : "s"}`}
+              </InkButton>
+            )}
+          </div>
+        </div>
+      )}
 
       <ExportDialog
         open={exportOpen}

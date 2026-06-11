@@ -65,11 +65,11 @@ export default function PageThumb({ pageId, alt = "page", className }: Props) {
   if (!url) {
     return (
       <div
-        className={`w-full h-full bg-paper-dk flex items-center justify-center font-serif italic text-ink-3 text-[10px] ${className ?? ""}`}
+        className={`w-full bg-paper-dk flex items-center justify-center font-serif italic text-ink-3 text-[10px] ${className ?? ""}`}
       >
-        loading…
+        loading...
       </div>
     );
   }
-  return <img src={url} alt={alt} className={`w-full h-full object-contain ${className ?? ""}`} />;
+  return <img src={url} alt={alt} className={`w-full block ${className ?? ""}`} />;
 }

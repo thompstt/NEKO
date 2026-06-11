@@ -1,10 +1,11 @@
 /**
  * PageTile — one tile inside a chapter's page grid. Shows the page preview
- * (rendered → inpainted → original fallback), progress dots, and any review
+ * (rendered -> inpainted -> original fallback), progress dots, and any review
  * sticky notes.
  *
- * Click → navigate to the workspace for that page.
- * Hover → optional ✕ affordance when `onDelete` is provided.
+ * Click -> navigate to the workspace for that page.
+ * When `selectable`, click toggles selection instead.
+ * Hover -> optional x affordance when `onDelete` is provided.
  */
 
 import { Link } from "react-router";
@@ -21,8 +22,10 @@ interface Props {
   current?: boolean;
   flagged?: boolean;
   inReview?: boolean;
-  /** When provided, a hover ✕ appears that fires this callback. */
   onDelete?: (pageId: string, pageNumber: number) => void;
+  selectable?: boolean;
+  selected?: boolean;
+  onToggle?: (pageId: string) => void;
 }
 
 export default function PageTile({
@@ -33,14 +36,14 @@ export default function PageTile({
   flagged,
   inReview,
   onDelete,
+  selectable,
+  selected,
+  onToggle,
 }: Props) {
   const isDone = completedStages.length === STAGE_DEFS.length;
 
-  return (
-    <Link
-      to={`/workspace/${pageId}`}
-      className="group flex flex-col gap-2 cursor-pointer relative text-ink no-underline"
-    >
+  const inner = (
+    <>
       <div
         className="relative"
         style={{
@@ -50,7 +53,7 @@ export default function PageTile({
         }}
       >
         <div className="aspect-[2/3] bg-page shadow-cover relative overflow-hidden rounded-[2px]">
-          <PageThumb pageId={pageId} alt={`page ${pageNumber}`} />
+          <PageThumb pageId={pageId} alt={`page ${pageNumber}`} className="h-full object-cover" />
 
           {isDone && (
             <div className="absolute bottom-2 right-2">
@@ -71,7 +74,17 @@ export default function PageTile({
             </span>
           )}
 
-          {onDelete && (
+          {selectable && (
+            <div className="absolute top-2 left-2 z-10">
+              <div className={`w-5 h-5 rounded-[2px] border-2 flex items-center justify-center transition-colors ${
+                selected ? "bg-hanko border-hanko text-page" : "bg-page/80 border-ink-3/40"
+              }`}>
+                {selected && <span className="text-[12px] font-bold">&#10003;</span>}
+              </div>
+            </div>
+          )}
+
+          {onDelete && !selectable && (
             <button
               type="button"
               aria-label={`Delete page ${pageNumber}`}
@@ -82,7 +95,7 @@ export default function PageTile({
               }}
               className="absolute top-1.5 right-1.5 w-6 h-6 rounded-full bg-paper/90 border border-ink-3/30 flex items-center justify-center font-serif text-ink-2 text-[14px] leading-none cursor-pointer opacity-0 group-hover:opacity-100 hover:bg-hanko hover:text-page hover:border-hanko transition-opacity"
             >
-              ×
+              x
             </button>
           )}
         </div>
@@ -103,6 +116,22 @@ export default function PageTile({
         </span>
         <ProgressDots done={completedStages} size={5} />
       </div>
+    </>
+  );
+
+  const className = "group flex flex-col gap-2 cursor-pointer relative text-ink no-underline";
+
+  if (selectable) {
+    return (
+      <div className={className} onClick={() => onToggle?.(pageId)}>
+        {inner}
+      </div>
+    );
+  }
+
+  return (
+    <Link to={`/workspace/${pageId}`} className={className}>
+      {inner}
     </Link>
   );
 }

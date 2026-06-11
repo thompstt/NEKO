@@ -201,12 +201,13 @@ def create_app(config_path=None, env_file=None) -> FastAPI:
         # Auto-detect hardware
         device = torch_device()
         quiet_ort_logging()
-        ort_providers_cpu = onnx_providers()
+        ort_providers_gpu = onnx_providers()
         ort_providers_ctd = onnx_providers(want_coreml=True)
-        ctd_provider_options = coreml_options("ctd")
+        ort_providers_cpu_only = ["CPUExecutionProvider"]
+        ctd_provider_options = coreml_options("ctd", providers=ort_providers_ctd)
 
         # Register all providers (not loaded, just registered)
-        registry.register(RTDETRDetector(downloads=download_manager, onnx_providers=ort_providers_cpu))
+        registry.register(RTDETRDetector(downloads=download_manager, onnx_providers=ort_providers_gpu))
         registry.register(CTDSegmenter(
             downloads=download_manager,
             onnx_providers=ort_providers_ctd,
@@ -214,9 +215,9 @@ def create_app(config_path=None, env_file=None) -> FastAPI:
             tiled=config.ctd_tiled,
             tile_overlap=config.ctd_tile_overlap,
         ))
-        registry.register(FontDetector(downloads=download_manager, onnx_providers=ort_providers_cpu))
+        registry.register(FontDetector(downloads=download_manager, onnx_providers=ort_providers_gpu))
         registry.register(PaddleOCRVLProvider(downloads=download_manager))
-        registry.register(MangaOcrProvider(downloads=download_manager, onnx_providers=ort_providers_cpu))
+        registry.register(MangaOcrProvider(downloads=download_manager, onnx_providers=ort_providers_cpu_only))
         registry.register(LaMaProvider(downloads=download_manager, device=device))
         registry.register(AOTProvider(downloads=download_manager, device=device))
         registry.register(DeepLTranslator(api_key=config.deepl_api_key))

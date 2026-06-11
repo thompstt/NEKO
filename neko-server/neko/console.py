@@ -15,20 +15,20 @@ from __future__ import annotations
 
 
 _ICONS: dict[str, str] = {
-    "stage.complete": "▶",
-    "page.complete": "✓",
-    "model_loaded": "●",
-    "model_loading": "○",
-    "loading_progress": "○",
-    "perf.stage": "⏱",
-    "perf.run": "⌛",
-    "error": "✗",
+    "stage.complete": ">",
+    "page.complete": "+",
+    "model_loaded": "*",
+    "model_loading": "o",
+    "loading_progress": "o",
+    "perf.stage": "#",
+    "perf.run": "#",
+    "error": "x",
 }
 
 
 def icon_for(event_type: str) -> str:
     """Return the single-character icon for *event_type*, or `·` if unknown."""
-    return _ICONS.get(event_type, "·")
+    return _ICONS.get(event_type, "-")
 
 
 def format_duration(seconds: float) -> str:
@@ -122,7 +122,7 @@ def _format_phases(phases: dict[str, float] | None) -> str:
         # Trim the trailing _ms so the chip reads as "<name> <ms>"
         label = key[:-3] if key.endswith("_ms") else key
         parts.append(f"{label} {int(round(value))}")
-    return " · ".join(parts)
+    return " - ".join(parts)
 
 
 def _format_gpu(gpu: dict | None) -> str:
@@ -144,7 +144,7 @@ class NekoRichHandler(logging.Handler):
 
     Records carrying ``extra={"event_type": ..., ...}`` render as event lines
     (icon + columns). Records from ``uvicorn.access`` are parsed and filtered.
-    Everything else falls back to a plain ``LEVEL · logger · message`` line.
+    Everything else falls back to a plain ``LEVEL - logger - message`` line.
     """
 
     def __init__(
@@ -224,7 +224,7 @@ class NekoRichHandler(logging.Handler):
 
         if event_type == "loading_progress":
             frac = float(getattr(record, "frac", 0.0))
-            bar = "█" * int(frac * 12) + "░" * (12 - int(frac * 12))
+            bar = "#" * int(frac * 12) + "." * (12 - int(frac * 12))
             return self._compose_columns(
                 icon, color,
                 type_col="loading",
@@ -250,7 +250,7 @@ class NekoRichHandler(logging.Handler):
 
         if event_type == "perf.run":
             stages = getattr(record, "stages", []) or []
-            chain = "→".join(stages) if stages else ""
+            chain = "->".join(stages) if stages else ""
             total_ms = float(getattr(record, "total_ms", 0) or 0)
             return self._compose_columns(
                 icon, color,
@@ -281,7 +281,7 @@ class NekoRichHandler(logging.Handler):
             return None
 
         return self._compose_columns(
-            icon="→", icon_color="cyan",
+            icon=">", icon_color="cyan",
             type_col=method,
             subject=path,
             duration=status,
@@ -290,8 +290,8 @@ class NekoRichHandler(logging.Handler):
 
     def _render_error_summary(self, record: logging.LogRecord) -> Text:
         text = Text()
-        text.append("✗  ", style="red")
-        text.append(f"{record.name.split('.')[-1]} · ", style="dim")
+        text.append("x  ", style="red")
+        text.append(f"{record.name.split('.')[-1]} - ", style="dim")
         text.append(record.getMessage())
         if record.exc_info:
             exc_type, exc_value, _ = record.exc_info
@@ -310,7 +310,7 @@ class NekoRichHandler(logging.Handler):
     def _render_plain(self, record: logging.LogRecord) -> Text:
         text = Text()
         text.append(f"{record.levelname:<5} ", style="dim")
-        text.append(f"{record.name} · ", style="dim")
+        text.append(f"{record.name} - ", style="dim")
         text.append(record.getMessage())
         return text
 
@@ -418,7 +418,7 @@ def print_banner(
     (an object with `.name: str` and `.is_loaded: bool`).
     """
     panel = Panel.fit(
-        f"NEKO Server  ·  v{version}\nhttp://{host}:{port}",
+        f"NEKO Server - v{version}\nhttp://{host}:{port}",
         border_style="cyan",
         padding=(0, 2),
     )
@@ -435,7 +435,7 @@ def print_banner(
     console.print("  Providers")
     for entry in providers:
         loaded = entry.provider.is_loaded
-        icon = "[green]●[/green]" if loaded else "[yellow]○[/yellow]"
+        icon = "[green]*[/green]" if loaded else "[yellow]o[/yellow]"
         status = "ready" if loaded else "not loaded"
         table.add_row("", entry.stage, icon, entry.provider.name, status)
     console.print(table)
@@ -452,6 +452,6 @@ def print_shutdown(console: Console, *, uptime_seconds: float) -> None:
     minutes, seconds = divmod(rem, 60)
     uptime = f"{hours:02d}:{minutes:02d}:{seconds:02d}"
     console.print()
-    console.print("─" * 41, style="dim")
+    console.print("-" * 41, style="dim")
     console.print(f"  NEKO Server stopped.   uptime {uptime}")
     console.print()

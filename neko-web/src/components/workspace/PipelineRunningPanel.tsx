@@ -10,6 +10,7 @@
  * bar + per-region ticker, and the footer swaps in a cancel button.
  */
 
+import { useEffect, useRef, useState } from "react";
 import { STAGE_DEFS } from "../../util/stageDef";
 import type { PipelineStage } from "../../api/types";
 import type { StageProgress } from "../../stores/pipelineStore";
@@ -34,6 +35,9 @@ interface Props {
   memory?: string;
   onStageClick: (stage: PipelineStage) => void;
   onRunAll: () => void;
+  onRunChapter: () => void;
+  /** Total pages / completed pages for the chapter-wide run indicator. */
+  chapterProgress?: { done: number; total: number } | null;
   onCancel: () => void;
   onReset: () => void;
   /** False while a stage is running — reset is disabled to avoid SSE races. */
@@ -43,7 +47,7 @@ interface Props {
 export default function PipelineRunningPanel({
   completedStages, runningStage, loadingModel,
   stageProgress, regions, gpu, memory,
-  onStageClick, onRunAll, onCancel, onReset, canReset,
+  onStageClick, onRunAll, onRunChapter, chapterProgress, onCancel, onReset, canReset,
 }: Props) {
   const isRunning = runningStage != null;
   const stageOrderIdx = runningStage ? STAGE_DEFS.findIndex((s) => s.id === runningStage) : -1;
@@ -59,16 +63,9 @@ export default function PipelineRunningPanel({
         <div className="flex items-baseline justify-between gap-3">
           <div className="font-serif text-[17px] font-semibold">Run progress</div>
           {isRunning ? (
-            <SectionLabel>live</SectionLabel>
+            <SectionLabel>{chapterProgress ? `page ${chapterProgress.done}/${chapterProgress.total}` : "live"}</SectionLabel>
           ) : (
-            <button
-              type="button"
-              onClick={onRunAll}
-              className="font-serif italic text-[12px] text-hanko-dk hover:text-hanko bg-transparent border border-hanko/40 hover:border-hanko rounded-[2px] px-2.5 py-1 cursor-pointer"
-              aria-label="run all stages"
-            >
-              ▶ run all
-            </button>
+            <RunAllButton onRunAll={onRunAll} onRunChapter={onRunChapter} />
           )}
         </div>
         <div className="font-serif italic text-ink-3 text-[12px] mt-1">{summary}</div>
@@ -176,6 +173,58 @@ function StageRow({
         {state === "done" ? "✓" : state === "running" ? "···" : "—"}
       </span>
     </button>
+  );
+}
+
+function RunAllButton({ onRunAll, onRunChapter }: { onRunAll: () => void; onRunChapter: () => void }) {
+  const [open, setOpen] = useState(false);
+  const ref = useRef<HTMLDivElement>(null);
+
+  useEffect(() => {
+    if (!open) return;
+    const handler = (e: MouseEvent) => {
+      if (ref.current && !ref.current.contains(e.target as Node)) setOpen(false);
+    };
+    document.addEventListener("mousedown", handler);
+    return () => document.removeEventListener("mousedown", handler);
+  }, [open]);
+
+  const btnClass = "font-serif italic text-[12px] text-hanko-dk hover:text-hanko bg-transparent border-0 cursor-pointer px-2.5 py-1";
+
+  return (
+    <div className="relative" ref={ref}>
+      <div className="flex items-stretch border border-hanko/40 hover:border-hanko rounded-[2px] overflow-hidden">
+        <button type="button" onClick={onRunAll} className={btnClass} aria-label="run all stages">
+          &#9654; run all
+        </button>
+        <button
+          type="button"
+          onClick={() => setOpen((o) => !o)}
+          className={`${btnClass} border-l border-hanko/40 px-1.5`}
+          aria-label="run options"
+        >
+          &#9662;
+        </button>
+      </div>
+      {open && (
+        <div className="absolute right-0 top-full mt-1 bg-page border border-ink-3/20 rounded-[2px] shadow-sm z-10 min-w-[160px]">
+          <button
+            type="button"
+            onClick={() => { setOpen(false); onRunAll(); }}
+            className="block w-full text-left font-serif italic text-[12px] text-ink hover:bg-cream px-3 py-1.5 border-0 bg-transparent cursor-pointer"
+          >
+            This page
+          </button>
+          <button
+            type="button"
+            onClick={() => { setOpen(false); onRunChapter(); }}
+            className="block w-full text-left font-serif italic text-[12px] text-ink hover:bg-cream px-3 py-1.5 border-0 bg-transparent cursor-pointer"
+          >
+            Entire chapter
+          </button>
+        </div>
+      )}
+    </div>
   );
 }
 

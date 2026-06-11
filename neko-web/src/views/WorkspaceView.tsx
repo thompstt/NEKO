@@ -33,6 +33,7 @@ import { EventStream } from "../api/eventStream";
 import type { ServerEvent, PipelineStage, TextRegion, DetectionResponse, OcrResponse, TranslationResponse } from "../api/types";
 import { useToastStore } from "../stores/toastStore";
 import { useReconciliation } from "../hooks/useReconciliation";
+import { STAGE_DEFS } from "../util/stageDef";
 
 import DeskHeader from "../components/shared/DeskHeader";
 import PageStrip from "../components/workspace/PageStrip";
@@ -152,8 +153,8 @@ export default function WorkspaceView() {
     let cancelled = false;
     (async () => {
       const db = await libraryDb();
-      const all = await db.getAll("pages");
-      const m = all.find((p) => p.serverPageId === pageId);
+      const rows = await db.getAllFromIndex("pages", "by-pageId", pageId);
+      const m = rows[0];
       if (!cancelled && m) {
         setChapterId(m.chapterId);
         setPageSortOrder(m.sortOrder);
@@ -167,13 +168,17 @@ export default function WorkspaceView() {
   useEffect(() => {
     const es = new EventStream();
     es.onEvent = (event: ServerEvent) => {
+      if (event.type === "stage_started" && "pageId" in event && event.pageId === pageId) {
+        usePipelineStore.getState().startStage(event.stage as PipelineStage);
+      }
       if (event.type === "stage_completed" && "pageId" in event && event.pageId === pageId) {
         usePipelineStore.getState().completeStage(event.stage as PipelineStage);
       }
       if (event.type === "stage_progress" && "pageId" in event && event.pageId === pageId) {
         const s = usePipelineStore.getState();
-        // Drop stale events: if no stage is running, or a different stage now
-        // is, the event is from a prior invocation.
+        if (s.runningStage == null) {
+          s.startStage(event.stage as PipelineStage);
+        }
         if (s.runningStage !== event.stage) return;
         s.setStageProgress({
           stage: event.stage as PipelineStage,
@@ -247,8 +252,13 @@ export default function WorkspaceView() {
     }
   }, [pageId, runningStage, toast]);
 
+  const [chapterProgress, setChapterProgress] = useState<{ done: number; total: number } | null>(null);
+
   const runAll = useCallback(async () => {
     if (!pageId || runningStage) return;
+    const completed = usePipelineStore.getState().completedStages;
+    const first = STAGE_DEFS.find((s) => !completed.has(s.id));
+    if (first) usePipelineStore.getState().startStage(first.id);
     try {
       await api.runAll(pageId);
     } catch (err) {
@@ -258,6 +268,31 @@ export default function WorkspaceView() {
       toast(`run failed: ${msg}`, "error");
     }
   }, [pageId, runningStage, toast]);
+
+  const runChapter = useCallback(async () => {
+    if (!chapterId || runningStage) return;
+    const db = await libraryDb();
+    const pages = await db.getAllFromIndex("pages", "by-chapter", chapterId);
+    pages.sort((a, b) => a.sortOrder - b.sortOrder);
+    if (pages.length === 0) return;
+
+    const first = STAGE_DEFS[0];
+    usePipelineStore.getState().startStage(first.id);
+    setChapterProgress({ done: 0, total: pages.length });
+
+    for (let i = 0; i < pages.length; i++) {
+      const pid = pages[i].serverPageId;
+      setChapterProgress({ done: i, total: pages.length });
+      if (pid === pageId) {
+        // Current page — SSE events will drive the UI live.
+        try { await api.runAll(pid); } catch { /* handled by SSE */ }
+      } else {
+        try { await api.runAll(pid); } catch { /* continue to next page */ }
+      }
+    }
+    setChapterProgress(null);
+    toast("Chapter complete", "info");
+  }, [chapterId, pageId, runningStage, toast]);
 
   const handleResetPage = useCallback(async () => {
     if (!pageId) return;
@@ -354,8 +389,9 @@ export default function WorkspaceView() {
             onRegionSelect={(idx) => selectRegion(idx)}
             onRegionsChange={persistRegions}
             onImageLoad={setImageSize}
-          />
-          <RegionMarkLayer regions={regions} imageSize={imageSize} />
+          >
+            <RegionMarkLayer regions={regions} imageSize={imageSize} />
+          </Canvas>
           <CanvasToolStrip />
           {selectedRegion && !regionPinned && (
             <StickyInspector
@@ -419,6 +455,8 @@ export default function WorkspaceView() {
                 memory="2.1G"
                 onStageClick={runStage}
                 onRunAll={runAll}
+                onRunChapter={runChapter}
+                chapterProgress={chapterProgress}
                 onCancel={cancelStage}
                 onReset={() => setResetOpen(true)}
                 canReset={runningStage == null}
