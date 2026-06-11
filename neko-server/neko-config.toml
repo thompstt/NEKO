@@ -5,9 +5,9 @@ sessions_dir = "~/.neko/sessions"
 
 [active_providers]
 detect = "rtdetr-comic"
-ocr = "manga-ocr"
-translate = "google-translate"
-inpaint = "aot"
+ocr = "gemini-ocr"
+translate = "gemini-translate"
+inpaint = "imagen-inpaint"
 render = "neko-renderer"
 
 [concurrency]
@@ -27,17 +27,18 @@ inpaint = [
 ]
 
 [detect.ctd]
-# Tiled native-resolution inference: split the page into 1024x1024 tiles,
-# segment each at training scale, fuse via max-pool. ~3.7x baseline cost
-# but recovers furigana and small bubble text that the 1024-long-side
-# resize crushes.
 tiled = true
-tile_overlap = 0  # 0 = flush tiles; raise if edge-glyph dropout shows up on real pages
-
-# Mask cleanup: after segmentation, zero any mask pixel outside the
-# dilated bbox union of matching RT-DETR regions. Strips screentone /
-# hair false positives that survive tiled inference.
+tile_overlap = 0
 mask_cleanup_dilation_px = 32
-# Set to an empty list ([]) to zero the entire mask (rarely what you want).
-# To disable cleanup entirely, set tiled = false above.
-mask_cleanup_region_types = ["bubble", "caption", "sfx"]
+mask_cleanup_region_types = [
+    "bubble",
+    "caption",
+    "sfx",
+]
+
+[gcloud]
+location = "us-central1"
+detect_model = "gemini-2.5-flash"
+ocr_model = "gemini-2.5-flash"
+translate_model = "gemini-2.5-pro"
+inpaint_model = "imagen-3.0-capability-001"

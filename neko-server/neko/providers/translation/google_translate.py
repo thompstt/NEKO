@@ -56,6 +56,7 @@ class GoogleTranslator(TranslatorProvider):
         self,
         texts: list[RecognizedText],
         *,
+        image: bytes | None = None,
         progress=None,
     ) -> list[TranslatedText]:
         if not self._loaded:

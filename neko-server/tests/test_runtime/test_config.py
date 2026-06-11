@@ -317,3 +317,49 @@ class TestServerConfigCTDDetect:
         assert cfg.ctd_tiled is False
         assert cfg.ctd_tile_overlap == 0  # default
         assert cfg.mask_cleanup_dilation_px == 32  # default
+
+
+class TestGcloudConfig:
+    def test_defaults_without_toml(self):
+        config = ServerConfig()
+        assert config.gcloud_project is None
+        assert config.gcloud_location == "us-central1"
+        assert config.gcloud_detect_model == "gemini-2.5-flash"
+        assert config.gcloud_ocr_model == "gemini-2.5-flash"
+        assert config.gcloud_translate_model == "gemini-2.5-pro"
+        assert config.gcloud_inpaint_model == "imagen-3.0-capability-001"
+
+    def test_loads_gcloud_section_from_toml(self, tmp_path):
+        config_file = tmp_path / "neko-config.toml"
+        config_file.write_text(
+            '[gcloud]\n'
+            'project = "my-proj"\n'
+            'location = "europe-west4"\n'
+            'translate_model = "gemini-2.5-flash"\n'
+        )
+        config = ServerConfig(config_path=config_file)
+        assert config.gcloud_project == "my-proj"
+        assert config.gcloud_location == "europe-west4"
+        assert config.gcloud_translate_model == "gemini-2.5-flash"
+        # Unspecified keys keep defaults
+        assert config.gcloud_detect_model == "gemini-2.5-flash"
+        assert config.gcloud_inpaint_model == "imagen-3.0-capability-001"
+
+    def test_save_round_trips_gcloud_section(self, tmp_path):
+        config_file = tmp_path / "neko-config.toml"
+        config = ServerConfig(config_path=config_file)
+        config.gcloud_project = "round-trip-proj"
+        config.gcloud_location = "asia-northeast1"
+        config.save()
+
+        reloaded = ServerConfig(config_path=config_file)
+        assert reloaded.gcloud_project == "round-trip-proj"
+        assert reloaded.gcloud_location == "asia-northeast1"
+
+    def test_save_omits_unset_project(self, tmp_path):
+        config_file = tmp_path / "neko-config.toml"
+        config = ServerConfig(config_path=config_file)
+        assert config.gcloud_project is None
+        config.save()  # must not crash on None (tomli_w rejects None values)
+        reloaded = ServerConfig(config_path=config_file)
+        assert reloaded.gcloud_project is None

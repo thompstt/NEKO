@@ -111,6 +111,10 @@ def create_app(config_path=None, env_file=None) -> FastAPI:
         from neko.providers.translation.deepl import DeepLTranslator
         from neko.providers.translation.google_translate import GoogleTranslator
         from neko.providers.rendering.neko_renderer import NekoRenderer
+        from neko.providers.detection.gemini_detector import GeminiDetector
+        from neko.providers.ocr.gemini_ocr import GeminiOCRProvider
+        from neko.providers.translation.gemini_translate import GeminiTranslator
+        from neko.providers.inpainting.imagen_inpaint import ImagenInpainter
 
         # Model registry: builtin entries that the UI can offer for download
         model_registry = ModelRegistry(cache_dir=Path(config.model_cache_dir).expanduser())
@@ -223,6 +227,28 @@ def create_app(config_path=None, env_file=None) -> FastAPI:
         registry.register(DeepLTranslator(api_key=config.deepl_api_key))
         registry.register(GoogleTranslator(api_key=config.google_api_key))
         registry.register(NekoRenderer(font_path=config.font_path))
+        # Google Cloud (Vertex AI) providers — ADC-authenticated, eligible
+        # only when `gcloud auth application-default login` has been run.
+        registry.register(GeminiDetector(
+            project=config.gcloud_project,
+            location=config.gcloud_location,
+            model=config.gcloud_detect_model,
+        ))
+        registry.register(GeminiOCRProvider(
+            project=config.gcloud_project,
+            location=config.gcloud_location,
+            model=config.gcloud_ocr_model,
+        ))
+        registry.register(GeminiTranslator(
+            project=config.gcloud_project,
+            location=config.gcloud_location,
+            model=config.gcloud_translate_model,
+        ))
+        registry.register(ImagenInpainter(
+            project=config.gcloud_project,
+            location=config.gcloud_location,
+            model=config.gcloud_inpaint_model,
+        ))
 
         for stage, name in config.active_providers.items():
             try:

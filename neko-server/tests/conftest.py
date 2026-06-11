@@ -68,7 +68,7 @@ class MockTranslator(TranslatorProvider):
         return self._loaded
     async def translate(
         self, texts: list[RecognizedText],
-        *, progress=None,
+        *, image: bytes | None = None, progress=None,
     ) -> list[TranslatedText]:
         return [TranslatedText(original=t, translated_text="Hello") for t in texts]
 

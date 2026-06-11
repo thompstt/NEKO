@@ -1131,3 +1131,33 @@ async def test_run_batch_cancel_stops_all(
     scheduler.cancel_batch()
     with pytest.raises(asyncio.CancelledError):
         await task
+
+
+@pytest.mark.asyncio
+async def test_translate_receives_page_image(
+    scheduler, registry, session_manager,
+    mock_detector, mock_ocr, mock_translator, mock_inpainter, mock_renderer,
+):
+    """The scheduler must pass the session's page image to translate()."""
+    captured: dict = {}
+
+    original_translate = mock_translator.translate
+
+    async def capturing_translate(texts, *, image=None, progress=None):
+        captured["image"] = image
+        return await original_translate(texts, image=image, progress=progress)
+
+    # Assigning a bare function to the instance attribute intentionally shadows the bound method (no `self`).
+    mock_translator.translate = capturing_translate
+
+    await _register_all(
+        registry, mock_detector, mock_ocr, mock_translator,
+        mock_inpainter, mock_renderer,
+    )
+    image = make_image()
+    session = session_manager.create(image)
+    await scheduler.run_stage(session.id, PipelineStage.DETECT)
+    await scheduler.run_stage(session.id, PipelineStage.OCR)
+    await scheduler.run_stage(session.id, PipelineStage.TRANSLATE)
+
+    assert captured["image"] == image

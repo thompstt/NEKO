@@ -30,7 +30,8 @@ import { usePipelineStore } from "../stores/pipelineStore";
 import { useWorkspaceStore } from "../stores/workspaceStore";
 import { useEditorStore } from "../stores/editorStore";
 import { EventStream } from "../api/eventStream";
-import type { ServerEvent, PipelineStage, TextRegion, DetectionResponse, OcrResponse, TranslationResponse } from "../api/types";
+import { makePipelineEventHandler } from "./pipelineEvents";
+import type { PipelineStage, TextRegion, DetectionResponse, OcrResponse, TranslationResponse } from "../api/types";
 import { useToastStore } from "../stores/toastStore";
 import { useReconciliation } from "../hooks/useReconciliation";
 import { STAGE_DEFS } from "../util/stageDef";
@@ -163,45 +164,51 @@ export default function WorkspaceView() {
     return () => { cancelled = true; };
   }, [pageId]);
 
-  // SSE — unchanged from existing implementation. Wires up
-  // stage_completed, model_loaded, model_load_error, stage_error.
+  // Performs a stage's API call and handles the result. Unlike runStage it has
+  // no runningStage guard, so the model_loaded SSE handler can use it to resume
+  // a stage that is still "running" after a 202 (provider-loading) response.
+  const dispatchStage = useCallback(async (stage: PipelineStage) => {
+    if (!pageId) return;
+    const fn = {
+      detect: api.detect, ocr: api.ocr, translate: api.translate,
+      inpaint: api.inpaint, render: api.render,
+    }[stage];
+    try {
+      const result = await fn(pageId);
+      if (result.loading) {
+        usePipelineStore.getState().setLoadingModel(result.model ?? null);
+        // Provider is loading; makePipelineEventHandler re-invokes dispatchStage
+        // on the model_loaded event once it's ready.
+      } else {
+        usePipelineStore.getState().completeStage(stage);
+      }
+    } catch (err) {
+      // If runningStage is no longer ours (e.g. the run_cancelled SSE arrived
+      // first and cleared it), this fetch error is the natural fallout of
+      // cancellation — swallow it.
+      if (usePipelineStore.getState().runningStage !== stage) return;
+      const msg = (err as Error).message;
+      usePipelineStore.getState().setError(msg);
+      toast(`${stage} failed: ${msg}`, "error");
+    }
+  }, [pageId, toast]);
+
+  const runStage = useCallback((stage: PipelineStage) => {
+    if (!pageId || runningStage) return;
+    usePipelineStore.getState().startStage(stage);
+    void dispatchStage(stage);
+  }, [pageId, runningStage, dispatchStage]);
+
+  // SSE — routes pipeline events into the store. The model_loaded handler
+  // resumes a stage that was waiting on a background provider load (202);
+  // model_load_error / stage_error surface failures instead of hanging.
   useEffect(() => {
     const es = new EventStream();
-    es.onEvent = (event: ServerEvent) => {
-      if (event.type === "stage_started" && "pageId" in event && event.pageId === pageId) {
-        usePipelineStore.getState().startStage(event.stage as PipelineStage);
-      }
-      if (event.type === "stage_completed" && "pageId" in event && event.pageId === pageId) {
-        usePipelineStore.getState().completeStage(event.stage as PipelineStage);
-      }
-      if (event.type === "stage_progress" && "pageId" in event && event.pageId === pageId) {
-        const s = usePipelineStore.getState();
-        if (s.runningStage == null) {
-          s.startStage(event.stage as PipelineStage);
-        }
-        if (s.runningStage !== event.stage) return;
-        s.setStageProgress({
-          stage: event.stage as PipelineStage,
-          fraction: event.progress,
-          message: event.message,
-        });
-      }
-      if (event.type === "run_cancelled" && "pageId" in event && event.pageId === pageId) {
-        usePipelineStore.setState((s) => ({
-          ...s,
-          runningStage: null,
-          loadingModel: null,
-          stageProgress: null,
-          error: null,
-        }));
-        toast("Run cancelled", "info");
-      }
-      // ... (see existing WorkspaceView for the full body)
-    };
+    es.onEvent = makePipelineEventHandler({ pageId, toast, dispatchStage });
     es.onConnected = () => onReconnected();
     es.connect();
     return () => es.disconnect();
-  }, [pageId, onReconnected]);
+  }, [pageId, onReconnected, toast, dispatchStage]);
 
   // Debounced edit sync (unchanged).
   useEffect(() => {
@@ -224,33 +231,6 @@ export default function WorkspaceView() {
 
   const selectedRegion = selectedIdx != null ? regions[selectedIdx] : null;
   const anchorRect = useRegionScreenRect(selectedRegion, imageSize);
-
-  const runStage = useCallback(async (stage: PipelineStage) => {
-    if (!pageId) return;
-    if (runningStage) return;
-    const fn = {
-      detect: api.detect, ocr: api.ocr, translate: api.translate,
-      inpaint: api.inpaint, render: api.render,
-    }[stage];
-    usePipelineStore.getState().startStage(stage);
-    try {
-      const result = await fn(pageId);
-      if (result.loading) {
-        usePipelineStore.getState().setLoadingModel(result.model ?? null);
-        // The SSE model_loaded handler will resume the stage; nothing else to do.
-      } else {
-        usePipelineStore.getState().completeStage(stage);
-      }
-    } catch (err) {
-      // If runningStage is no longer ours (e.g. the run_cancelled SSE arrived
-      // first and cleared it), this fetch error is the natural fallout of
-      // cancellation — swallow it.
-      if (usePipelineStore.getState().runningStage !== stage) return;
-      const msg = (err as Error).message;
-      usePipelineStore.getState().setError(msg);
-      toast(`${stage} failed: ${msg}`, "error");
-    }
-  }, [pageId, runningStage, toast]);
 
   const [chapterProgress, setChapterProgress] = useState<{ done: number; total: number } | null>(null);
 
