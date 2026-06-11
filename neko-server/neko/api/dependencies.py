@@ -3,6 +3,7 @@ from neko.pipeline.session import SessionManager
 from neko.pipeline.scheduler import PipelineScheduler
 from neko.runtime.registry import ProviderRegistry
 from neko.runtime.event_bus import EventBus
+from neko.runtime.library_store import LibraryStore
 
 
 def get_sessions(request: Request) -> SessionManager:
@@ -26,6 +27,5 @@ def get_model_registry(request: Request):
     return request.app.state.model_registry
 
 
-def get_library(request: Request):
-    from neko.runtime.library_store import LibraryStore  # noqa: F401 (typing only)
+def get_library(request: Request) -> LibraryStore:
     return request.app.state.library

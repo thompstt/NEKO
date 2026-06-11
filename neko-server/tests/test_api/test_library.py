@@ -45,15 +45,15 @@ class TestSeriesCrud:
 
     async def test_delete_cascades_page_sessions(self, library_client, sample_image_bytes):
         s = await _create_series(library_client)
-        ch = (await library_client.post("/library/chapters", json={
-            "series_id": s["id"], "number": 1,
-        })).json()
+        # Chapter HTTP endpoints (POST /library/chapters, POST /library/chapters/{id}/pages)
+        # arrive in the next task; seed through the store handle directly for now.
+        ch = await library_client.library.create_chapter(series_id=s["id"], number=1)
         # a real page session, registered as a member of the chapter
         up = await library_client.post(
             "/pages", files={"file": ("p.png", sample_image_bytes, "image/png")}
         )
         page_id = up.json()["page_id"]
-        await library_client.post(f"/library/chapters/{ch['id']}/pages", json={"page_id": page_id})
+        await library_client.library.add_page(ch.id, page_id=page_id)
 
         res = await library_client.delete(f"/library/series/{s['id']}")
         assert res.status_code == 204
