@@ -30,7 +30,7 @@ export default function ReaderPagesBar({ pages, current, onJump }: Props) {
             aria-label={`Go to page ${p.sortOrder + 1}`}
             onClick={() => onJump(p.sortOrder)}
             className={cn(
-              "shrink-0 w-12 rounded-[2px] overflow-hidden border cursor-pointer",
+              "shrink-0 w-12 rounded-[2px] overflow-hidden border cursor-pointer focus-visible:outline focus-visible:outline-2 focus-visible:outline-hanko focus-visible:outline-offset-2",
               p.sortOrder === current ? "border-hanko" : "border-paper/20 hover:border-paper/50",
             )}
           >
@@ -49,7 +49,7 @@ export default function ReaderPagesBar({ pages, current, onJump }: Props) {
           onKeyDown={(e) => {
             if (e.key === "Enter") commitJump();
           }}
-          className="w-12 bg-paper/10 rounded-sm px-1.5 py-0.5 text-paper text-right tabular-nums outline-none focus:bg-paper/20"
+          className="w-12 bg-paper/10 rounded-sm px-1.5 py-0.5 text-paper text-right tabular-nums outline-none focus:bg-paper/20 focus-visible:outline focus-visible:outline-2 focus-visible:outline-hanko focus-visible:outline-offset-2"
         />
       </label>
     </div>

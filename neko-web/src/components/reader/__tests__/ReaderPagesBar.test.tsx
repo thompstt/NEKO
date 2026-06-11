@@ -37,4 +37,21 @@ describe("ReaderPagesBar", () => {
     fireEvent.keyDown(input, { key: "Enter" });
     expect(onJump).toHaveBeenLastCalledWith(2); // clamped to last index
   });
+
+  it("clears the input after a jump is committed", () => {
+    const onJump = vi.fn();
+    render(<ReaderPagesBar pages={pages} current={0} onJump={onJump} />);
+    const input = screen.getByLabelText(/jump to page/i) as HTMLInputElement;
+    fireEvent.change(input, { target: { value: "2" } });
+    fireEvent.keyDown(input, { key: "Enter" });
+    expect(input.value).toBe("");
+  });
+
+  it("does not jump when Enter is pressed on an empty input", () => {
+    const onJump = vi.fn();
+    render(<ReaderPagesBar pages={pages} current={0} onJump={onJump} />);
+    const input = screen.getByLabelText(/jump to page/i) as HTMLInputElement;
+    fireEvent.keyDown(input, { key: "Enter" });
+    expect(onJump).not.toHaveBeenCalled();
+  });
 });
