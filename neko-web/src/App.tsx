@@ -19,6 +19,10 @@ import { Routes, Route, useNavigate } from "react-router";
 import { useEffect, useState } from "react";
 import { api } from "./api/client";
 import { usePipelineStore } from "./stores/pipelineStore";
+import { EventStream } from "./api/eventStream";
+import { invalidateLibrary } from "./queryClient";
+import { maybeMigrateLibrary } from "./db/migrateLibrary";
+import { useToastStore } from "./stores/toastStore";
 
 import LibraryView from "./views/LibraryView";
 import ChapterView from "./views/ChapterView";
@@ -34,6 +38,24 @@ export default function App() {
   const navigate = useNavigate();
   const [paletteOpen, setPaletteOpen] = useState(false);
   const [shortcutsOpen, setShortcutsOpen] = useState(false);
+
+  const toast = useToastStore((s) => s.show);
+
+  // One-time legacy-library migration, then keep the cache fresh via SSE.
+  useEffect(() => {
+    maybeMigrateLibrary()
+      .then((migrated) => { if (migrated) invalidateLibrary(); })
+      .catch((err) => toast(`Library migration failed: ${(err as Error).message}`, "error"));
+  }, [toast]);
+
+  useEffect(() => {
+    const es = new EventStream();
+    es.onEvent = (event) => {
+      if (event.type === "library_changed") invalidateLibrary();
+    };
+    es.connect();
+    return () => es.disconnect();
+  }, []);
 
   const commands = buildCommands(navigate);
 

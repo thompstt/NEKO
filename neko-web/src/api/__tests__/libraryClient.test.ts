@@ -56,4 +56,12 @@ describe("libraryApi", () => {
     expect(url).toBe("/api/library/chapters/c1/pages/p");
     expect((init as RequestInit).method).toBe("DELETE");
   });
+
+  it("deleteSeries issues DELETE to /api/library/series/:id", async () => {
+    mockFetchOnce({}, 204);
+    await libraryApi.deleteSeries("s1");
+    const [url, init] = (globalThis.fetch as ReturnType<typeof vi.fn>).mock.calls[0];
+    expect(url).toBe("/api/library/series/s1");
+    expect((init as RequestInit).method).toBe("DELETE");
+  });
 });
