@@ -1,7 +1,7 @@
 import { describe, it, expect, vi, beforeEach } from "vitest";
 
 vi.mock("../../api/client", () => ({
-  api: { createPageFromGallery: vi.fn() },
+  api: { createPageFromGallery: vi.fn(), deletePage: vi.fn().mockResolvedValue(undefined) },
 }));
 vi.mock("../../api/libraryClient", () => ({
   libraryApi: { addChapterPage: vi.fn().mockResolvedValue({}) },
@@ -16,12 +16,15 @@ import { invalidateLibrary } from "../../queryClient";
 import { useDownloadStore } from "../downloadStore";
 
 const createPageFromGallery = api.createPageFromGallery as ReturnType<typeof vi.fn>;
+const deletePage = api.deletePage as ReturnType<typeof vi.fn>;
 const addChapterPage = libraryApi.addChapterPage as ReturnType<typeof vi.fn>;
 const mockInvalidateLibrary = invalidateLibrary as ReturnType<typeof vi.fn>;
 
 describe("downloadStore", () => {
   beforeEach(() => {
     createPageFromGallery.mockReset();
+    deletePage.mockReset();
+    deletePage.mockResolvedValue(undefined);
     addChapterPage.mockReset();
     addChapterPage.mockResolvedValue({});
     mockInvalidateLibrary.mockReset();
@@ -117,5 +120,24 @@ describe("downloadStore", () => {
     // Far fewer than 8 pages should have been registered (cancellation took effect).
     expect(addChapterPage.mock.calls.length).toBeLessThan(8);
     expect(useDownloadStore.getState().status).toBe("settled");
+  });
+
+  it("deletes the orphaned page session when addChapterPage fails", async () => {
+    createPageFromGallery.mockImplementation(async (_g: number, index: number) => ({
+      pageId: `srv-${index}`,
+      createdAt: "t",
+    }));
+    // Only index 1 fails chapter registration.
+    addChapterPage.mockImplementation(
+      async (_chapterId: string, { galleryIndex }: { pageId: string; galleryIndex: number }) => {
+        if (galleryIndex === 1) throw new Error("registration failed");
+      },
+    );
+
+    await useDownloadStore.getState().startDownload("ch1", 999, 3);
+
+    expect(useDownloadStore.getState().failedIndices).toEqual([1]);
+    expect(deletePage).toHaveBeenCalledTimes(1);
+    expect(deletePage).toHaveBeenCalledWith("srv-1");
   });
 });

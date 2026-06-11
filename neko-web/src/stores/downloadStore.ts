@@ -32,7 +32,13 @@ async function downloadOne(
   index: number,
 ): Promise<string> {
   const result = await api.createPageFromGallery(galleryId, index);
-  await libraryApi.addChapterPage(chapterId, { pageId: result.pageId, galleryIndex: index });
+  try {
+    await libraryApi.addChapterPage(chapterId, { pageId: result.pageId, galleryIndex: index });
+  } catch (e) {
+    // membership failed — drop the orphan session so retry doesn't leak/dup it
+    await api.deletePage(result.pageId).catch(() => {});
+    throw e;
+  }
   return result.pageId;
 }
 
