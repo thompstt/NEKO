@@ -142,3 +142,16 @@ class TestPageMembership:
         ch = (await library_client.post("/library/chapters", json={"series_id": s["id"], "number": 1})).json()
         res = await library_client.delete(f"/library/chapters/{ch['id']}/pages/nope")
         assert res.status_code == 404
+
+    async def test_replace_unknown_chapter_404(self, library_client):
+        res = await library_client.put("/library/chapters/nope/pages", json={"pages": []})
+        assert res.status_code == 404
+
+    async def test_explicit_index_beats_gallery_order(self, library_client):
+        s = await _create_series(library_client)
+        ch = (await library_client.post("/library/chapters", json={"series_id": s["id"], "number": 1})).json()
+        await library_client.post(f"/library/chapters/{ch['id']}/pages", json={"page_id": "a"})
+        await library_client.post(f"/library/chapters/{ch['id']}/pages", json={"page_id": "b"})
+        res = await library_client.post(f"/library/chapters/{ch['id']}/pages", json={"page_id": "x", "index": 0})
+        assert res.status_code == 200
+        assert [p["page_id"] for p in res.json()["pages"]] == ["x", "a", "b"]

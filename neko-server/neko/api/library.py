@@ -224,6 +224,8 @@ async def replace_pages(
     library: LibraryStore = Depends(get_library),
     event_bus: EventBus = Depends(get_event_bus),
 ) -> ChapterRecord:
+    # Membership replacement only; sessions for dropped pages are NOT deleted —
+    # use remove_page / delete_chapter / delete_series for cascading deletes.
     try:
         record = await library.set_pages(chapter_id, body.pages)
     except KeyError:
