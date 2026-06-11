@@ -64,3 +64,81 @@ class TestSeriesCrud:
     async def test_delete_unknown_404(self, library_client):
         res = await library_client.delete("/library/series/nope")
         assert res.status_code == 404
+
+
+async def _upload_page(client, sample_image_bytes) -> str:
+    res = await client.post("/pages", files={"file": ("p.png", sample_image_bytes, "image/png")})
+    return res.json()["page_id"]
+
+
+class TestChapterCrud:
+    async def test_create(self, library_client):
+        s = await _create_series(library_client)
+        res = await library_client.post("/library/chapters", json={
+            "series_id": s["id"], "number": 1.5, "title": "Intro",
+        })
+        assert res.status_code == 201
+        assert res.json()["number"] == 1.5
+        assert res.json()["pages"] == []
+
+    async def test_create_unknown_series_404(self, library_client):
+        res = await library_client.post("/library/chapters", json={"series_id": "nope", "number": 1})
+        assert res.status_code == 404
+
+    async def test_patch(self, library_client):
+        s = await _create_series(library_client)
+        ch = (await library_client.post("/library/chapters", json={"series_id": s["id"], "number": 1})).json()
+        res = await library_client.patch(f"/library/chapters/{ch['id']}", json={"number": 2, "title": "T"})
+        assert res.status_code == 200
+        assert res.json()["title"] == "T"
+
+    async def test_delete_cascades_sessions(self, library_client, sample_image_bytes):
+        s = await _create_series(library_client)
+        ch = (await library_client.post("/library/chapters", json={"series_id": s["id"], "number": 1})).json()
+        page_id = await _upload_page(library_client, sample_image_bytes)
+        await library_client.post(f"/library/chapters/{ch['id']}/pages", json={"page_id": page_id})
+        res = await library_client.delete(f"/library/chapters/{ch['id']}")
+        assert res.status_code == 204
+        assert (await library_client.get(f"/pages/{page_id}")).status_code == 404
+
+
+class TestPageMembership:
+    async def test_add_and_order(self, library_client):
+        s = await _create_series(library_client)
+        ch = (await library_client.post("/library/chapters", json={"series_id": s["id"], "number": 1})).json()
+        await library_client.post(f"/library/chapters/{ch['id']}/pages", json={"page_id": "p0", "gallery_index": 0})
+        await library_client.post(f"/library/chapters/{ch['id']}/pages", json={"page_id": "p2", "gallery_index": 2})
+        res = await library_client.post(f"/library/chapters/{ch['id']}/pages", json={"page_id": "p1", "gallery_index": 1})
+        assert res.status_code == 200
+        assert [p["page_id"] for p in res.json()["pages"]] == ["p0", "p1", "p2"]
+
+    async def test_add_unknown_chapter_404(self, library_client):
+        res = await library_client.post("/library/chapters/nope/pages", json={"page_id": "x"})
+        assert res.status_code == 404
+
+    async def test_replace(self, library_client):
+        s = await _create_series(library_client)
+        ch = (await library_client.post("/library/chapters", json={"series_id": s["id"], "number": 1})).json()
+        await library_client.post(f"/library/chapters/{ch['id']}/pages", json={"page_id": "a"})
+        await library_client.post(f"/library/chapters/{ch['id']}/pages", json={"page_id": "b"})
+        res = await library_client.put(f"/library/chapters/{ch['id']}/pages", json={
+            "pages": [{"page_id": "b"}, {"page_id": "a"}],
+        })
+        assert res.status_code == 200
+        assert [p["page_id"] for p in res.json()["pages"]] == ["b", "a"]
+
+    async def test_remove_deletes_session(self, library_client, sample_image_bytes):
+        s = await _create_series(library_client)
+        ch = (await library_client.post("/library/chapters", json={"series_id": s["id"], "number": 1})).json()
+        page_id = await _upload_page(library_client, sample_image_bytes)
+        await library_client.post(f"/library/chapters/{ch['id']}/pages", json={"page_id": page_id})
+        res = await library_client.delete(f"/library/chapters/{ch['id']}/pages/{page_id}")
+        assert res.status_code == 200
+        assert res.json()["pages"] == []
+        assert (await library_client.get(f"/pages/{page_id}")).status_code == 404
+
+    async def test_remove_unknown_page_404(self, library_client):
+        s = await _create_series(library_client)
+        ch = (await library_client.post("/library/chapters", json={"series_id": s["id"], "number": 1})).json()
+        res = await library_client.delete(f"/library/chapters/{ch['id']}/pages/nope")
+        assert res.status_code == 404

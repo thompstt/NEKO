@@ -139,3 +139,111 @@ async def delete_series(
         raise HTTPException(status_code=404, detail=f"Series '{series_id}' not found")
     _delete_sessions(sessions, page_ids)
     await _changed(event_bus)
+
+
+# ---------------------------------------------------------------------------
+# Chapters
+# ---------------------------------------------------------------------------
+
+
+@library_router.post("/chapters", status_code=status.HTTP_201_CREATED)
+async def create_chapter(
+    body: ChapterCreate,
+    library: LibraryStore = Depends(get_library),
+    event_bus: EventBus = Depends(get_event_bus),
+) -> ChapterRecord:
+    try:
+        record = await library.create_chapter(
+            series_id=body.series_id, number=body.number, title=body.title,
+        )
+    except KeyError:
+        raise HTTPException(status_code=404, detail=f"Series '{body.series_id}' not found")
+    await _changed(event_bus)
+    return record
+
+
+@library_router.patch("/chapters/{chapter_id}")
+async def update_chapter(
+    chapter_id: str,
+    body: ChapterPatch,
+    library: LibraryStore = Depends(get_library),
+    event_bus: EventBus = Depends(get_event_bus),
+) -> ChapterRecord:
+    try:
+        record = await library.update_chapter(chapter_id, body.model_dump())
+    except KeyError:
+        raise HTTPException(status_code=404, detail=f"Chapter '{chapter_id}' not found")
+    await _changed(event_bus)
+    return record
+
+
+@library_router.delete("/chapters/{chapter_id}", status_code=status.HTTP_204_NO_CONTENT)
+async def delete_chapter(
+    chapter_id: str,
+    library: LibraryStore = Depends(get_library),
+    sessions: SessionManager = Depends(get_sessions),
+    event_bus: EventBus = Depends(get_event_bus),
+) -> None:
+    try:
+        page_ids = await library.delete_chapter(chapter_id)
+    except KeyError:
+        raise HTTPException(status_code=404, detail=f"Chapter '{chapter_id}' not found")
+    _delete_sessions(sessions, page_ids)
+    await _changed(event_bus)
+
+
+# ---------------------------------------------------------------------------
+# Page membership
+# ---------------------------------------------------------------------------
+
+
+@library_router.post("/chapters/{chapter_id}/pages")
+async def add_page(
+    chapter_id: str,
+    body: PageAdd,
+    library: LibraryStore = Depends(get_library),
+    event_bus: EventBus = Depends(get_event_bus),
+) -> ChapterRecord:
+    try:
+        record = await library.add_page(
+            chapter_id,
+            page_id=body.page_id,
+            gallery_index=body.gallery_index,
+            index=body.index,
+        )
+    except KeyError:
+        raise HTTPException(status_code=404, detail=f"Chapter '{chapter_id}' not found")
+    await _changed(event_bus)
+    return record
+
+
+@library_router.put("/chapters/{chapter_id}/pages")
+async def replace_pages(
+    chapter_id: str,
+    body: PagesReplace,
+    library: LibraryStore = Depends(get_library),
+    event_bus: EventBus = Depends(get_event_bus),
+) -> ChapterRecord:
+    try:
+        record = await library.set_pages(chapter_id, body.pages)
+    except KeyError:
+        raise HTTPException(status_code=404, detail=f"Chapter '{chapter_id}' not found")
+    await _changed(event_bus)
+    return record
+
+
+@library_router.delete("/chapters/{chapter_id}/pages/{page_id}")
+async def remove_page(
+    chapter_id: str,
+    page_id: str,
+    library: LibraryStore = Depends(get_library),
+    sessions: SessionManager = Depends(get_sessions),
+    event_bus: EventBus = Depends(get_event_bus),
+) -> ChapterRecord:
+    try:
+        record = await library.remove_page(chapter_id, page_id)
+    except KeyError as exc:
+        raise HTTPException(status_code=404, detail=str(exc))
+    _delete_sessions(sessions, [page_id])
+    await _changed(event_bus)
+    return record
