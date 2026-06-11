@@ -21,6 +21,7 @@ from neko.api.pipeline import pipeline_router
 from neko.api.config import config_router
 from neko.api.events import events_router
 from neko.api.fonts import fonts_router
+from neko.api.gallery import gallery_router
 from neko.runtime.config import ServerConfig
 from neko.runtime.event_bus import EventBus
 from neko.runtime.model_registry import ModelRegistry
@@ -308,6 +309,7 @@ def create_app(config_path=None, env_file=None) -> FastAPI:
     api.include_router(config_router)
     api.include_router(events_router)
     api.include_router(fonts_router)
+    api.include_router(gallery_router)
     app.include_router(api)
 
     # Legacy routes (backward compat for Swift client)
@@ -316,6 +318,7 @@ def create_app(config_path=None, env_file=None) -> FastAPI:
     app.include_router(config_router)
     app.include_router(events_router)
     app.include_router(fonts_router)
+    app.include_router(gallery_router)
 
     # Serve web frontend if built (neko-server/neko/main.py -> repo root / neko-web/dist)
     _static = Path(__file__).resolve().parent.parent.parent / "neko-web" / "dist"
