@@ -5,9 +5,9 @@ sessions_dir = "~/.neko/sessions"
 
 [active_providers]
 detect = "rtdetr-comic"
-ocr = "gemini-ocr"
-translate = "gemini-translate"
-inpaint = "imagen-inpaint"
+ocr = "manga-ocr"
+translate = "google-translate"
+inpaint = "aot"
 render = "neko-renderer"
 
 [concurrency]
@@ -42,3 +42,4 @@ detect_model = "gemini-2.5-flash"
 ocr_model = "gemini-2.5-flash"
 translate_model = "gemini-2.5-pro"
 inpaint_model = "imagen-3.0-capability-001"
+project = "gmailmcp-491820"
