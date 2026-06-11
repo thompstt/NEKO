@@ -222,7 +222,8 @@ export type ServerEvent =
   | { type: "model_download_complete"; modelId: string }
   | { type: "model_download_cancelled"; modelId: string }
   | { type: "model_download_error"; modelId: string; error: string }
-  | { type: "run_cancelled"; pageId: string; runId: string; executed: string[] };
+  | { type: "run_cancelled"; pageId: string; runId: string; executed: string[] }
+  | { type: "library_changed" };
 
 export interface TextOverride {
   regionIndex: number;
@@ -247,4 +248,37 @@ export interface PageEdits {
 export interface FontInfo {
   family: string;
   filename: string;
+}
+
+// ── Server-side library ─────────────────────────────────────────────────
+
+export interface ChapterPageEntry {
+  pageId: string;
+  galleryIndex?: number | null;
+}
+
+export interface SeriesRecord {
+  id: string;
+  name: string;
+  author?: string | null;
+  notes?: string | null;
+  sourceLanguage: string;
+  targetLanguage: string;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface ChapterRecord {
+  id: string;
+  seriesId: string;
+  number: number;
+  title?: string | null;
+  pages: ChapterPageEntry[];
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface LibraryTree {
+  series: SeriesRecord[];
+  chapters: ChapterRecord[];
 }

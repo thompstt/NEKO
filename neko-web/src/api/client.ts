@@ -31,7 +31,7 @@ function authHeaders(): Record<string, string> {
   return token ? { Authorization: `Bearer ${token}` } : {};
 }
 
-async function apiFetch<T>(path: string, init?: RequestInit): Promise<T> {
+export async function apiFetch<T>(path: string, init?: RequestInit): Promise<T> {
   debugLog(init?.method ?? "GET", path);
   const res = await fetch(`${getBaseUrl()}/api${path}`, {
     ...init,
@@ -47,7 +47,7 @@ async function apiFetch<T>(path: string, init?: RequestInit): Promise<T> {
   return fromApi<T>(json);
 }
 
-async function apiJson<T>(path: string, method: string, body?: unknown): Promise<T> {
+export async function apiJson<T>(path: string, method: string, body?: unknown): Promise<T> {
   return apiFetch<T>(path, {
     method,
     headers: { "Content-Type": "application/json" },
@@ -55,7 +55,7 @@ async function apiJson<T>(path: string, method: string, body?: unknown): Promise
   });
 }
 
-async function apiFetchRaw(path: string, init?: RequestInit): Promise<Response> {
+export async function apiFetchRaw(path: string, init?: RequestInit): Promise<Response> {
   const res = await fetch(`${getBaseUrl()}/api${path}`, {
     ...init,
     headers: { ...authHeaders(), ...init?.headers },
