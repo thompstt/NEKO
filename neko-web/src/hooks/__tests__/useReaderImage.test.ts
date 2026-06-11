@@ -81,4 +81,16 @@ describe("useReaderImage", () => {
     await new Promise((r) => setTimeout(r, 0));
     expect(result.current.url).toBeNull();
   });
+
+  it("falls back to the original blob when the render fetch throws", async () => {
+    const { api } = await import("../../api/client");
+    (api.getArtifactBlob as ReturnType<typeof vi.fn>).mockRejectedValue(new Error("boom"));
+    const page = await seedPage(true);
+    const { result } = renderHook(() =>
+      useReaderImage({ page, view: "translated", active: true }),
+    );
+    await waitFor(() => expect(result.current.url).not.toBeNull());
+    expect(api.getArtifactBlob).toHaveBeenCalledWith("srv1", "render");
+    expect(result.current.untranslated).toBe(true);
+  });
 });
