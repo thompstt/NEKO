@@ -109,3 +109,34 @@ async def test_download_image_does_not_retry_on_404():
             await hitomi.download_image(f, gg, client=client, base_backoff=0.0)
 
     assert attempts == 1
+
+
+GG_JS_MINIMAL = "b: 'p/'\ncase 1:\ncase 2:\nvar o = 0;"
+
+
+async def test_fetch_gg_context_parses_fields():
+    async def handler(request: httpx.Request) -> httpx.Response:
+        assert request.url.path == "/gg.js"
+        return httpx.Response(200, text=GG_JS_MINIMAL)
+
+    async with _client(handler) as client:
+        gg = await hitomi.fetch_gg_context(client=client)
+
+    assert gg.codes == {1, 2}
+    assert gg.flag is True
+    assert gg.prefix == "p/"
+
+
+async def test_fetch_gg_context_is_cached():
+    calls = 0
+
+    async def handler(request: httpx.Request) -> httpx.Response:
+        nonlocal calls
+        calls += 1
+        return httpx.Response(200, text=GG_JS_MINIMAL)
+
+    async with _client(handler) as client:
+        await hitomi.fetch_gg_context(client=client)
+        await hitomi.fetch_gg_context(client=client)
+
+    assert calls == 1

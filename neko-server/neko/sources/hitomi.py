@@ -59,7 +59,7 @@ FRONT_DOMAIN = "hitomi.la"
 @dataclass(frozen=True)
 class GGContext:
     """Parsed gg.js routing table: subdomain codes, suffix flag, path prefix."""
-    codes: set[int]
+    codes: frozenset[int]
     flag: bool
     prefix: str
 
@@ -74,7 +74,7 @@ class GalleryFile:
     haswebp: bool
 
 
-_CASE_RE = re.compile(r"case\s+(\d+):")
+_CASE_RE = re.compile(r"\bcase\s+(\d+):")
 _O_RE = re.compile(r"var\s+o\s*=\s*(\d+)\s*;")
 _B_RE = re.compile(r"b:\s*'([^']*)'")
 
@@ -87,7 +87,7 @@ def parse_gg(text: str) -> GGContext:
     ``b: '...'`` literal is the path prefix. Raises ``ValueError`` if any
     piece is missing.
     """
-    codes = {int(m.group(1)) for m in _CASE_RE.finditer(text)}
+    codes = frozenset(int(m.group(1)) for m in _CASE_RE.finditer(text))
     if not codes:
         raise ValueError("gg.js: no subdomain codes found")
 
@@ -155,24 +155,31 @@ def _parse_gallery_info(raw_text: str) -> GalleryInfo:
     brace = raw_text.find("{")
     if brace == -1:
         raise HitomiError("gallery info: no JSON object found")
-    data = json.loads(raw_text[brace:])
-    files = [
-        GalleryFile(
-            hash=f["hash"],
-            name=f.get("name", ""),
-            width=int(f.get("width", 0)),
-            height=int(f.get("height", 0)),
-            haswebp=bool(f.get("haswebp", 1)),
+    try:
+        data = json.loads(raw_text[brace:])
+        files = []
+        for f in data.get("files", []):
+            h = f.get("hash", "")
+            if not h:
+                raise HitomiError("gallery info: file entry missing hash")
+            files.append(GalleryFile(
+                hash=h,
+                name=f.get("name", ""),
+                width=int(f.get("width", 0)),
+                height=int(f.get("height", 0)),
+                haswebp=bool(f.get("haswebp", 1)),
+            ))
+        return GalleryInfo(
+            id=int(data["id"]),
+            title=data.get("title", ""),
+            title_japanese=data.get("japanese_title"),
+            language=data.get("language"),
+            files=files,
         )
-        for f in data.get("files", [])
-    ]
-    return GalleryInfo(
-        id=int(data["id"]),
-        title=data.get("title", ""),
-        title_japanese=data.get("japanese_title"),
-        language=data.get("language"),
-        files=files,
-    )
+    except HitomiError:
+        raise
+    except (KeyError, ValueError, json.JSONDecodeError) as exc:
+        raise HitomiError(f"failed to parse gallery info: {exc}") from exc
 
 
 async def fetch_gallery_info(gallery_id: int, *, client: httpx.AsyncClient) -> GalleryInfo:
@@ -233,7 +240,7 @@ async def download_image(
             resp = await client.get(url, headers=_IMAGE_HEADERS, timeout=20.0)
             if resp.status_code == 200:
                 return resp.content
-            if resp.status_code != 429 and resp.status_code < 500:
+            if 400 <= resp.status_code < 500 and resp.status_code != 429:
                 raise HitomiError(f"image fetch {url} failed: {resp.status_code}")
             last_exc = HitomiError(f"image fetch {url} status {resp.status_code}")
         except httpx.HTTPError as exc:

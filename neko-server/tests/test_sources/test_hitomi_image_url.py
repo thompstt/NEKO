@@ -19,7 +19,6 @@ def test_parse_gg_extracts_codes_flag_prefix():
 def test_image_url_subdomain_and_path():
     # hash chosen so hash_code is deterministic:
     # hash_code = int(hash[-1] + hash[-3:-1], 16)
-    # For hash ending in "...c4d": hash[-1]='d', hash[-3:-1]='4d'? No.
     # Use a concrete hash and compute expected from the same formula.
     gg = GGContext(codes={111}, flag=False, prefix="a/")
     f = GalleryFile(hash="abc111", name="01.jpg", width=800, height=1200, haswebp=True)
