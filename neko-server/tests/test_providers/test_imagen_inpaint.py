@@ -114,6 +114,34 @@ class TestInpaint:
         with pytest.raises(RuntimeError, match="VIOLENCE"):
             await provider.inpaint(_png(100, 80), [_region(10, 10, 30, 30)], None)
 
+    async def test_empty_image_bytes_raises_with_safety_hint(self):
+        # A filtered edit returns a non-null image object with empty bytes;
+        # this must surface the hint, not a cryptic PIL "cannot identify" error.
+        provider, _ = _make_provider(SimpleNamespace(
+            generated_images=[SimpleNamespace(
+                image=SimpleNamespace(image_bytes=b""),
+                rai_filtered_reason="CHILD",
+            )]
+        ))
+        with pytest.raises(RuntimeError, match="safety"):
+            await provider.inpaint(_png(100, 80), [_region(10, 10, 30, 30)], None)
+
+    async def test_webp_page_is_sent_to_vertex_as_png(self):
+        # Pages may be WebP (e.g. hitomi.la downloads); Imagen editing only
+        # ingests PNG/JPEG, so the raw reference must be re-encoded to PNG.
+        provider, fake = _make_provider(_edit_response(_png(100, 80, (0, 0, 0))))
+        buf = io.BytesIO()
+        Image.new("RGB", (100, 80), (255, 255, 255)).save(buf, format="WEBP")
+        webp_page = buf.getvalue()
+        assert webp_page[:4] == b"RIFF"
+
+        await provider.inpaint(webp_page, [_region(10, 10, 30, 30)], None)
+
+        raw_ref = fake.calls[0]["reference_images"][0]
+        sent = raw_ref.reference_image.image_bytes
+        assert Image.open(io.BytesIO(sent)).format == "PNG"
+        assert raw_ref.reference_image.mime_type == "image/png"
+
     async def test_unloaded_raises(self):
         provider = ImagenInpainter(project="p", location="l", model="m")
         with pytest.raises(RuntimeError, match="before load"):

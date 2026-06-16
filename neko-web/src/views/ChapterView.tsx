@@ -54,6 +54,7 @@ export default function ChapterView() {
   const [batchDone, setBatchDone] = useState<Set<string>>(new Set());
   const [batchTotal, setBatchTotal] = useState(0);
   const fileInputRef = useRef<HTMLInputElement>(null);
+  const batchIds = useRef<Set<string>>(new Set());
   const dl = useDownloadStore(
     useShallow((s) => ({
       status: s.status,
@@ -91,7 +92,6 @@ export default function ChapterView() {
   }, [pageKey]);
 
   const refresh = useCallback(async () => {
-    invalidateLibrary();
     await refetch();
   }, [refetch]);
 
@@ -197,6 +197,7 @@ export default function ChapterView() {
       : pages.map((p) => p.pageId);
     if (ids.length === 0) return;
     setBatchTotal(ids.length);
+    batchIds.current = new Set(ids);
     setBatchRunning(true);
     setBatchDone(new Set());
     try {
@@ -222,7 +223,7 @@ export default function ChapterView() {
     if (!batchRunning) return;
     const es = new EventStream();
     es.onEvent = (event: ServerEvent) => {
-      if (event.type === "stage_completed" && event.stage === "render" && "pageId" in event) {
+      if (event.type === "stage_completed" && event.stage === "render" && "pageId" in event && batchIds.current.has(event.pageId)) {
         setBatchDone((prev) => new Set([...prev, event.pageId]));
       }
     };

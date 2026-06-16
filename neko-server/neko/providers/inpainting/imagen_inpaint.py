@@ -70,20 +70,27 @@ class ImagenInpainter(InpainterProvider):
             img_np = np.array(pil_img)
             h, w = img_np.shape[:2]
 
+            # Re-encode to PNG: the page may be WebP/other (e.g. hitomi.la
+            # downloads), but Imagen editing only ingests PNG/JPEG. The Gemini
+            # stages tolerate WebP; Imagen does not, so normalise here.
+            src_buf = io.BytesIO()
+            pil_img.save(src_buf, format="PNG")
+            src_png = src_buf.getvalue()
+
             mask_np = build_text_mask(h, w, regions, mask_data)
             if mask_np.max() == 0:
-                buf = io.BytesIO()
-                pil_img.save(buf, format="PNG")
                 if progress:
                     progress(1.0, "filling background…")
-                return buf.getvalue()
+                return src_png
 
             mask_buf = io.BytesIO()
             Image.fromarray(mask_np).save(mask_buf, format="PNG")
 
             raw_ref = RawReferenceImage(
                 reference_id=1,
-                reference_image=types.Image(image_bytes=image),
+                reference_image=types.Image(
+                    image_bytes=src_png, mime_type="image/png"
+                ),
             )
             mask_ref = MaskReferenceImage(
                 reference_id=2,
@@ -115,14 +122,18 @@ class ImagenInpainter(InpainterProvider):
         async with phase("postprocess"):
             generated = getattr(response, "generated_images", None) or []
             first = generated[0] if generated else None
-            if first is None or getattr(first, "image", None) is None:
+            image_obj = getattr(first, "image", None) if first is not None else None
+            out_bytes = getattr(image_obj, "image_bytes", None) if image_obj is not None else None
+            if not out_bytes:
+                # A filtered/empty edit comes back as a prediction with no (or
+                # empty) image bytes; surface the reason instead of letting PIL
+                # fail later with "cannot identify image file".
                 rai = getattr(first, "rai_filtered_reason", None) if first is not None else None
                 raise RuntimeError(
                     "imagen-inpaint returned no image — likely blocked by a "
                     f"safety filter (reason: {rai}). Switch the inpaint stage "
                     "to 'lama' or 'aot' for this page."
                 )
-            out_bytes = first.image.image_bytes
             out_img = Image.open(io.BytesIO(out_bytes)).convert("RGB")
             if out_img.size != (w, h):
                 log.info(

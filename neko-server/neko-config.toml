@@ -7,7 +7,7 @@ sessions_dir = "~/.neko/sessions"
 detect = "rtdetr-comic"
 ocr = "manga-ocr"
 translate = "google-translate"
-inpaint = "aot"
+inpaint = "lama"
 render = "neko-renderer"
 
 [concurrency]
@@ -18,12 +18,15 @@ network = 8
 [routing]
 ocr = [
     "caption",
+    "sfx",
 ]
 translate = [
     "caption",
+    "sfx",
 ]
 inpaint = [
     "caption",
+    "sfx",
 ]
 
 [detect.ctd]
